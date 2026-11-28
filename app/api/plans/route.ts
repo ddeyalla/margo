@@ -248,6 +248,13 @@ export async function POST(request: Request) {
           }));
           if (failure) send({ type: "error", message: failure });
           send({ type: "done", plan: saved });
+        } catch (error) {
+          console.error("The planning turn failed", error);
+          /* Without an error line the reply would vanish and the reader would see no message. */
+          send({
+            type: "error",
+            message: "The planner's answer could not be saved. Send the message again.",
+          });
         } finally {
           unlock();
           try {

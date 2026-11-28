@@ -86,7 +86,8 @@ export function ChatTab({
   /** Opens the reader's turn over the book: a Go deeper thread where it was left, or the "Your turn" an answer closed with. */
   onDeeper(thread: PassageThread): void;
   /** Adds a note on a passage. */
-  onSaveNote(passage: PassagePlace, body: string): void;
+  /** Gives false when the note was not saved. */
+  onSaveNote(passage: PassagePlace, body: string): Promise<boolean> | void;
   /** Passages quoted into the composer, waiting to be sent. */
   quotes: QuoteDraft;
   /** Goes to a quoted passage; resolves false when the book no longer has it there. */
@@ -221,6 +222,8 @@ function Threads({
         />
       ) : null}
       <Composer
+        /* The draft is read once when the composer mounts, so another book needs a new one. */
+        key={draftKey(tutor.bookId, LIST_DRAFT)}
         placeholder="Ask about the book, or paste an image…"
         draftKey={draftKey(tutor.bookId, LIST_DRAFT)}
         disabledReason={unavailable}

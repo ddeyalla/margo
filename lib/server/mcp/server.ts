@@ -107,7 +107,7 @@ export const serve = async (input: Readable, output: Writable): Promise<void> =>
       if (!reply) send({ id: isRecord(message) && (typeof id === "string" || typeof id === "number") ? id : null, error: { code: -32600, message: "Invalid request" } });
       continue;
     }
-    if (message.jsonrpc !== undefined && message.jsonrpc !== "2.0") {
+    if (message.jsonrpc !== "2.0") {
       send({ id: typeof id === "string" || typeof id === "number" ? id : null, error: { code: -32600, message: "Invalid request: jsonrpc must be 2.0." } });
       continue;
     }

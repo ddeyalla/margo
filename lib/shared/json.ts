@@ -1,3 +1,6 @@
+/** The start of a JSON object with a complete first key. */
+const CUT_OFF = /^\{\s*"(?:[^"\\\n]|\\.)*"\s*:/;
+
 /** The end of the balanced object that starts at `start`, or -1 when it never closes. */
 const objectEnd = (text: string, start: number): number => {
   let depth = 0;
@@ -25,8 +28,8 @@ export const firstObject = (text: string): string | null => {
     const end = objectEnd(text, start);
     if (end < 0) {
       // A JSON object that never closes is cut off. Objects inside it are fragments, not the answer.
-      // A brace in prose that never closes ("{oops") is skipped.
-      if (/^\{\s*["}]/.test(text.slice(start, start + 40))) break;
+      // A brace in prose that never closes ("{oops", '{"oops') is skipped. A cut-off object has a whole key and a colon.
+      if (CUT_OFF.test(text.slice(start))) break;
       start = text.indexOf("{", start + 1);
       continue;
     }

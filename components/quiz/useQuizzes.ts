@@ -88,13 +88,21 @@ export function useQuizzes({
   /* Bumped when a look for a written quiz fails, so the next look is scheduled. */
   const [retry, setRetry] = useState(0);
 
+  /* The order the sends began in, and the newest one whose answer is shown. An older answer never replaces a newer one. */
+  const began = useRef(0);
+  const shownSend = useRef(0);
+
   const send = useCallback(
     async (body: unknown, failure: string) => {
       sent.current += 1;
+      const mine = ++began.current;
       try {
         const next = await post(bookId, body);
         sent.current += 1;
-        setJobs(next);
+        if (mine > shownSend.current) {
+          shownSend.current = mine;
+          setJobs(next);
+        }
         return true;
       } catch (problem) {
         setError(problem instanceof Error ? problem.message : failure);
@@ -127,7 +135,14 @@ export function useQuizzes({
   );
 
   /** Remembers that the reader passed over a chapter's quiz, or the retest of one test, so its notice stays away. */
-  const skip = useCallback((chapter: string, retestOf?: string) => void send({ op: "skip", chapter, retestOf }, "That couldn't be saved."), [send]);
+  const skip = useCallback(
+    (chapter: string, retestOf?: string) => {
+      /* An error from an earlier action is not about this one. */
+      setError(null);
+      void send({ op: "skip", chapter, retestOf }, "That couldn't be saved.");
+    },
+    [send],
+  );
 
   /** Grades a written answer to one question. Resolves to the graded turn, to why it couldn't be graded, or to null when `signal` stopped it. */
   const grade = useCallback(
@@ -171,7 +186,10 @@ export function useQuizzes({
         if (!response.ok) throw new Error(`Looking for the quiz failed with ${response.status}.`);
         const next = (await response.json()) as Jobs;
         /* A change sent since this look began is newer than it, so this look must not undo it. */
-        if (!abort.signal.aborted && sent.current === began) setJobs(next);
+        if (abort.signal.aborted) return;
+        if (sent.current === began) setJobs(next);
+        /* A change was sent meanwhile: its own answer may fail and leave nothing to poll again, so look again. */
+        else setRetry((n) => n + 1);
       } catch {
         if (!abort.signal.aborted) setRetry((n) => n + 1);
       }
@@ -255,7 +273,10 @@ export function useQuizzes({
     failed: jobs.failed,
     error,
     finished,
-    dismissFinished: () => setFinished(null),
+    dismissFinished: () => {
+      setFinished(null);
+      setError(null);
+    },
     /** A retest that is due, to offer when nothing was just finished. */
     retest,
     current,

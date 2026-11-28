@@ -115,23 +115,26 @@ const MARGO_SERVERS = new Set(["margo", "rigg-learn"]);
 const REFRESH_MS = 60_000;
 let serverNames: string[] | null = null;
 let refreshedAt = 0;
-let refreshing: Promise<string[]> | null = null;
+let refreshing: Promise<string[] | null> | null = null;
 
-const refreshServers = (): Promise<string[]> => {
+const refreshServers = (): Promise<string[] | null> => {
   refreshing ??= (async () => {
     let names: string[] | null = null;
     try {
       const listed = await runQuiet("codex", ["mcp", "list", "--json"]);
       if (listed?.code === 0) {
         const parsed: unknown = JSON.parse(listed.stdout);
-        names = (Array.isArray(parsed) ? parsed : []).flatMap((entry) =>
-          isObject(entry) && typeof entry.name === "string" && MARGO_SERVERS.has(entry.name) ? [entry.name] : [],
-        );
+        if (Array.isArray(parsed))
+          names = parsed.flatMap((entry) =>
+            isObject(entry) && typeof entry.name === "string" && MARGO_SERVERS.has(entry.name) ? [entry.name] : [],
+          );
       }
     } catch {}
-    /* A failed list keeps the last good answer. With none yet, the answer is "none registered". */
-    serverNames = names ?? serverNames ?? [];
-    refreshedAt = Date.now();
+    /* A failed list keeps the last good answer. With none yet, the answer stays unknown and a turn does not start. */
+    if (names) {
+      serverNames = names;
+      refreshedAt = Date.now();
+    } else if (serverNames) refreshedAt = Date.now();
     return serverNames;
   })().finally(() => {
     refreshing = null;
@@ -139,20 +142,27 @@ const refreshServers = (): Promise<string[]> => {
   return refreshing;
 };
 
-const margoServers = async (): Promise<string[]> => {
+/** The Margo servers that Codex has, or null when the list could not be read. An unknown list never means "none". */
+const margoServers = async (): Promise<string[] | null> => {
   if (!serverNames) return refreshServers();
   if (Date.now() - refreshedAt > REFRESH_MS) void refreshServers();
   return serverNames;
 };
 
 async function* run(turn: TutorTurn, signal: AbortSignal): AsyncGenerator<TutorEvent> {
+  /* Fail closed: without the list, Margo's write-capable server cannot be turned off, so no turn runs. */
+  const servers = await margoServers();
+  if (!servers) {
+    yield { type: "error", message: "Codex could not list its MCP servers, so Margo did not start the turn. Try again." };
+    return;
+  }
   const cwd = await scratchDir("codex");
   let lostSession = false;
   const images = await writeImages(cwd, cliInput(turn).images);
   try {
     for await (const event of streamCli({
       command: "codex",
-      args: codexArgs(turn, cwd, images?.files, await margoServers()),
+      args: codexArgs(turn, cwd, images?.files, servers),
       cwd,
       signal,
       parseLine: createCodexParser(turn.sessionId),

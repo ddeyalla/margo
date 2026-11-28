@@ -2,7 +2,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { createKeyedStore, draftKey, textDrafts } from "@/components/chat/drafts";
 import { needsEnhancers } from "@/components/chat/markdownEnhancers";
-import { sentenceAround } from "@/components/reader/glance";
+import { glanceAt, sentenceAround } from "@/components/reader/glance";
 import { Narrator, type FoliateTTS } from "@/components/reader/narrator";
 
 describe("drafts", () => {
@@ -45,6 +45,28 @@ describe("sentenceAround with an offset", () => {
     const block = "A token is a piece. Each token has an id.";
     expect(sentenceAround(block, "token")).toBe("A token is a piece.");
     expect(sentenceAround(block, "token", block.lastIndexOf("token"))).toBe("Each token has an id.");
+  });
+});
+
+describe("glanceAt on a page", () => {
+  afterEach(() => {
+    document.body.innerHTML = "";
+    Reflect.deleteProperty(document, "caretRangeFromPoint");
+  });
+
+  it("gives the sentence of the second occurrence when the pointer is on it", () => {
+    document.body.innerHTML = "<p>A token is a piece. Each token has an id.</p>";
+    const text = document.querySelector("p")!.firstChild as Text;
+    const second = text.nodeValue!.lastIndexOf("token");
+    /* jsdom has no caret lookup, so the test stands in for the browser's answer at the second word. */
+    const caret = document.createRange();
+    caret.setStart(text, second + 1);
+    caret.setEnd(text, second + 1);
+    Object.defineProperty(document, "caretRangeFromPoint", { configurable: true, value: vi.fn(() => caret) });
+    const target = glanceAt(document, 0, 0);
+    expect(target?.term).toBe("token");
+    expect(target?.sentence).toBe("Each token has an id.");
+    expect(target?.range.startOffset).toBe(second);
   });
 });
 

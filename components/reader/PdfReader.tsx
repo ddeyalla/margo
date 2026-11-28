@@ -268,16 +268,17 @@ export function PdfReader({
     const ticket = ++moves.current;
     const scroller = scrollRef.current;
     const slot = anchor.kind === "pdf" ? engineRef.current.slots[anchor.page - 1] : null;
-    if (!scroller || !slot || anchor.kind !== "pdf") return;
+    if (!scroller || !slot || anchor.kind !== "pdf") return false;
     if (engineRef.current.isPaged()) {
       scroller.scrollTo({ top: slot.sheet.offsetTop, behavior: "smooth" });
-      return;
+      return true;
     }
     /* A page far from the one shown hasn't drawn, so its text is read here to place the anchor within it. */
     const length = (await engineRef.current.textOf(anchor.page))?.length;
-    if (ticket !== moves.current) return;
+    if (ticket !== moves.current) return true;
     const within = length ? (anchor.start / length) * slot.el.offsetHeight : 0;
     scroller.scrollTo({ top: Math.max(0, slot.el.offsetTop + within - scroller.clientHeight / 3), behavior: "smooth" });
+    return true;
   };
 
   useImperativeHandle(ref, () => ({

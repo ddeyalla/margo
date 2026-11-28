@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useEffectEvent, useRef, useState } from "react";
+import { createContext, useContext, useEffect, useEffectEvent, useRef, useState } from "react";
 import { Check, RotateCcw } from "lucide-react";
 import { SignalSummary, StanceInput } from "@/components/cards/Stance";
 import { Markdown } from "@/components/chat/Markdown";
@@ -18,17 +18,22 @@ import type { QuizzesApi } from "./useQuizzes";
 
 const keepsKeys = (target: EventTarget | null) => isTextEntry(target) && !(target instanceof HTMLInputElement && target.type === "range");
 
+/** False while a review covers the quiz. The quiz keeps its state then, and its keys must do nothing. */
+const ShownContext = createContext(true);
+
 /** Plain key presses anywhere in the sheet, except while typing. */
 const usePlainKeys = (handle: (event: KeyboardEvent) => void) => {
   const onKey = useEffectEvent(handle);
+  const shown = useContext(ShownContext);
   useEffect(() => {
+    if (!shown) return;
     const listener = (event: KeyboardEvent) => {
       if (event.metaKey || event.ctrlKey || event.altKey || keepsKeys(event.target)) return;
       onKey(event);
     };
     window.addEventListener("keydown", listener);
     return () => window.removeEventListener("keydown", listener);
-  }, []);
+  }, [shown]);
 };
 
 /** The stored answer and its place in the chapter, and the reader's own mark on how they did. */
@@ -294,7 +299,7 @@ function Taking({
   /** Saves the finished test. The answers stay on the screen when it fails, so the reader can send them again. */
   const save = async (done: Sitting) => {
     setSaved("saving");
-    const kept = await quizzes.submit({ chapter, kind: retestOf ? "retest" : "test", answers: done.answers, ...(retestOf ? { retestOf } : {}) });
+    const kept = await quizzes.submit({ chapter, kind: retestOf ? "retest" : "test", answers: done.answers, asked: items.map((item) => item.question.id), ...(retestOf ? { retestOf } : {}) });
     setSaved(kept ? null : "failed");
   };
 
@@ -413,6 +418,7 @@ export function QuizSheet({
       shown={shown}
       onClose={onClose}
     >
+      <ShownContext value={shown}>
         {quiz ? (
           <Taking
             key={round}
@@ -448,6 +454,7 @@ export function QuizSheet({
             </div>
           </div>
         )}
+      </ShownContext>
     </BookModal>
   );
 }

@@ -336,7 +336,10 @@ export function EpubReader({
     },
     async goTo(anchor) {
       readAlongRef.current?.interrupt();
-      if (anchor.kind === "epub") await viewRef.current?.goTo(anchor.cfi);
+      const view = viewRef.current;
+      if (anchor.kind !== "epub" || !view) return false;
+      await view.goTo(anchor.cfi);
+      return true;
     },
     async findPassage(anchor, text) {
       readAlongRef.current?.interrupt();

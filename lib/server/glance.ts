@@ -354,6 +354,8 @@ export const warmGlance = async () => {
     });
     next(running);
   }
+  /* The idle timer was cleared above. Arm it again on every warm-up, or an idle worker never stops. */
+  scheduleStop();
 };
 
 /**

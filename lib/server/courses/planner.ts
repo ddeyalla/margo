@@ -92,7 +92,8 @@ export const libraryEntriesAfterIndex = async (
   if (!entries.some((entry) => entry.chapters === null)) return entries;
   try {
     const { building } = await searchLibrary("");
-    if (!building) return entries;
+    /* No builder left: a fast index may have finished since the first read, so read the entries again. */
+    if (!building) return await readEntries();
     let timer: ReturnType<typeof setTimeout> | undefined;
     await Promise.race([
       building.catch(() => undefined),

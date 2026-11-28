@@ -84,12 +84,12 @@ export const threadUsage = (thread: Thread): ThreadUsage => {
     let costUsd = usage.costUsd;
     if (costUsd !== null && usage.costScope === "session" && usage.sessionId) {
       costUsd = Math.max(0, costUsd - (costs.get(usage.sessionId) ?? 0));
-      /* A lower total than before is a restarted count, not a new baseline: keep the higher one. */
-      costs.set(usage.sessionId, Math.max(costs.get(usage.sessionId) ?? 0, usage.costUsd ?? 0));
+      /* The total is the new baseline, so a lower total (a restarted count) is followed. A zero total is ignored. */
+      if (usage.costUsd !== null && usage.costUsd > 0) costs.set(usage.sessionId, usage.costUsd);
     }
     rows.push({ index, answer: answers, usage, tokens, costUsd });
   });
-  const summaries = thread.compaction?.usage ?? [];
+  const summaries = [...(thread.summaryUsage ?? []), ...(thread.compaction?.usage ?? [])];
   const priced = [...rows.flatMap((row) => (row.costUsd === null ? [] : [{ cost: row.costUsd, usage: row.usage }])), ...summaries.flatMap((usage) => (usage.costUsd === null ? [] : [{ cost: usage.costUsd, usage }]))];
   return {
     rows,

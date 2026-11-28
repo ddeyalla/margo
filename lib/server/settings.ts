@@ -14,7 +14,7 @@ import {
   type SettingsChange,
 } from "@/lib/shared/types";
 import { getFolders, savedFolder } from "./config";
-import { readJson, updateJson } from "./store";
+import { readJson, serializedFile, updateJson } from "./store";
 import { isProviderId } from "./tutor/providers";
 import type { ProviderId } from "@/lib/shared/types";
 import { isObject } from "./validate";
@@ -77,21 +77,31 @@ const reset = ((globalThis as { [key: symbol]: unknown })[
 
 const setAside = async (file: string, error: unknown): Promise<void> => {
   if (!(error instanceof SyntaxError)) throw error;
-  const taken = await stat(`${file}.bad`).then(
-    () => true,
-    () => false,
-  );
-  const target = taken
-    ? `${file}.${new Date().toISOString().replace(/[:.]/g, "-")}.bad`
-    : `${file}.bad`;
-  console.warn(
-    `settings.json could not be read. It is kept as ${path.basename(target)} and the defaults are used.`,
-  );
-  const moved = await rename(file, target).then(
-    () => true,
-    () => false,
-  );
-  if (moved) reset.at = target;
+  /* The move is done under the lock of the file. A writer that holds the lock then cannot lose its update to the backup. */
+  await serializedFile(file, async () => {
+    /* Read again under the lock: another writer may have saved a good file since the failed read. */
+    try {
+      await readJson(file);
+      return;
+    } catch (again) {
+      if (!(again instanceof SyntaxError)) throw again;
+    }
+    const taken = await stat(`${file}.bad`).then(
+      () => true,
+      () => false,
+    );
+    const target = taken
+      ? `${file}.${new Date().toISOString().replace(/[:.]/g, "-")}.bad`
+      : `${file}.bad`;
+    console.warn(
+      `settings.json could not be read. It is kept as ${path.basename(target)} and the defaults are used.`,
+    );
+    const moved = await rename(file, target).then(
+      () => true,
+      () => false,
+    );
+    if (moved) reset.at = target;
+  });
 };
 
 /** True when a settings file that could not be read was set aside since the server started. */

@@ -25,8 +25,9 @@ export function ModalDialog({
   /* What had focus before the dialog mounted, read before a field inside it can take focus. */
   const [opener] = useState(() => (typeof document !== "undefined" && document.activeElement instanceof HTMLElement ? document.activeElement : null));
 
-  /* Set when a press began on the backdrop, so a drag that ends there from inside the dialog does not close it. */
+  /* Set when a press began and ended on the backdrop. A drag that crosses between the backdrop and the dialog does not close it, in either direction. */
   const pressOnBackdrop = useRef(false);
+  const releaseOnBackdrop = useRef(false);
   /* Set while an IME composes text: its Escape ends the composition and does not close the dialog. */
   const composing = useRef(false);
   /* Set when this code closes the dialog on purpose, so the close event does not call onClose. */
@@ -48,7 +49,9 @@ export function ModalDialog({
        dialog that can hold focus itself takes it, so a key meant for the dialog never presses a button. */
     const held = dialog.contains(document.activeElement) ? document.activeElement : null;
     dialog.showModal();
-    if (held instanceof HTMLElement) held.focus();
+    /* React's autoFocus runs while the dialog is still closed, so it does nothing. A field marked data-autofocus takes focus here. */
+    const wanted = held instanceof HTMLElement ? held : dialog.querySelector<HTMLElement>("[data-autofocus]");
+    if (wanted) wanted.focus();
     else if (dialog.hasAttribute("tabindex")) dialog.focus();
     return () => {
       /* An unmounted dialog gives no focus back. Wait one task: a remount in development keeps the dialog in the page. */
@@ -86,9 +89,14 @@ export function ModalDialog({
         pressOnBackdrop.current = event.target === event.currentTarget;
         props.onPointerDown?.(event);
       }}
+      onPointerUp={(event) => {
+        releaseOnBackdrop.current = event.target === event.currentTarget;
+        props.onPointerUp?.(event);
+      }}
       onClick={(event) => {
-        if (lightDismiss && event.target === event.currentTarget && pressOnBackdrop.current) onClose();
+        if (lightDismiss && event.target === event.currentTarget && pressOnBackdrop.current && releaseOnBackdrop.current) onClose();
         pressOnBackdrop.current = false;
+        releaseOnBackdrop.current = false;
       }}
     />
   );

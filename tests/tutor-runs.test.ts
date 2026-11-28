@@ -12,6 +12,7 @@ import type { TutorTurn } from "@/lib/server/tutor/types";
 const FAKE_CODEX = `#!/usr/bin/env node
 const fs = require("node:fs");
 const args = process.argv.slice(2);
+if (args[0] === "mcp") { console.log("[]"); process.exit(0); }
 const files = args.flatMap((arg, i) => (arg === "-i" ? [args[i + 1]] : []));
 const answer = { files, bytes: files.map((f) => fs.readFileSync(f).toString("base64")), stdinPiped: fs.fstatSync(0).isFIFO() };
 console.log(JSON.stringify({ type: "thread.started", thread_id: "fake" }));

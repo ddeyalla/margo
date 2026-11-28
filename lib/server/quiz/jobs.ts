@@ -58,14 +58,16 @@ export const startQuiz = async ({ book }: FoundBook, chapter: string, labels: st
     return;
   }
   const label = { title: state.meta?.title ?? book.fileTitle, author: state.meta?.author ?? book.fileAuthor };
+  /* Kept here, since a provider that is aborted ends without an error and the quiz then fails for another reason. */
+  const deadline = AbortSignal.timeout(QUIZ_TIMEOUT_MS);
   void (async () => {
     try {
-      const quiz = await writeQuiz(PROVIDERS[providerId], { bookId: book.id, book: label, chapter, labels }, { model: modelFor(settings.models, providerId), checkModel: CHECK_MODEL[providerId] }, AbortSignal.timeout(QUIZ_TIMEOUT_MS));
+      const quiz = await writeQuiz(PROVIDERS[providerId], { bookId: book.id, book: label, chapter, labels }, { model: modelFor(settings.models, providerId), checkModel: CHECK_MODEL[providerId] }, deadline);
       await updateBookState(book.id, (current) =>
         current.quizzes.some((q) => q.chapter === chapter) ? current : { ...current, quizzes: [...current.quizzes, quiz] },
       );
     } catch (error) {
-      const timedOut = error instanceof Error && error.name === "TimeoutError";
+      const timedOut = deadline.aborted || (error instanceof Error && error.name === "TimeoutError");
       jobs.failed.set(id, timedOut ? "The tutor took too long to write the quiz." : error instanceof Error ? error.message : "The quiz couldn't be written.");
       console.warn(`Could not write the quiz for “${chapter}”:`, error);
     } finally {

@@ -170,6 +170,8 @@ interface ThreadBase {
   createdAt: string;
   messages: ChatMessage[];
   compaction?: Compaction;
+  /** What summaries used that failed before the thread had a summary. They were billed, so they count in the thread's cost. */
+  summaryUsage?: TurnUsage[];
 }
 
 /** A thread about a passage the reader selected. */

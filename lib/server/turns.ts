@@ -119,6 +119,8 @@ export interface OpenTurn {
   thread: Thread;
   /** Saves a summary of the thread's earlier turns, before the answer. The messages themselves are untouched. */
   compact(compaction: Compaction): Promise<Thread>;
+  /** Keeps what a failed summary used when the thread has no summary to keep it with. */
+  noteSummaryUsage(usage: TurnUsage): Promise<void>;
   close(answer: TurnAnswer): Promise<Thread>;
 }
 
@@ -204,6 +206,13 @@ export const openTurn = async (
           dataDir,
         );
         return state.threads.find((t) => t.id === thread.id) ?? thread;
+      },
+      noteSummaryUsage: async (usage) => {
+        await updateBookState(
+          bookId,
+          (current) => ({ ...current, threads: current.threads.map((t) => (t.id === thread.id ? { ...t, summaryUsage: [...(t.summaryUsage ?? []), usage] } : t)) }),
+          dataDir,
+        );
       },
       close: (answer) => saveAnswer(bookId, thread, answer, dataDir).finally(release),
     };

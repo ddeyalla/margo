@@ -20,8 +20,9 @@ const contextLabel = (tokens: number | null, window: number | null) => {
 export function UsageRow({ thread }: { thread: Thread }) {
   const usage = useMemo(() => threadUsage(thread), [thread]);
   if (!thread.messages.some((message) => message.role === "assistant")) return null;
-  const { latest, costUsd, listPriced, unpriced } = usage;
-  /* A total that leaves out answers with no price is marked, so it does not look complete. */
+  const { latest, costUsd, listPriced, summaries } = usage;
+  /* A total that leaves out answers or summaries with no price is marked, so it does not look complete. */
+  const unpriced = usage.unpriced + summaries.filter((summary) => summary.costUsd === null).length;
   const partial = unpriced > 0 ? ` + ${unpriced} unpriced` : "";
   const cost = costUsd === null ? "Cost —" : `${formatCost(costUsd)}${partial}${listPriced ? " at API rates" : ""}`;
 

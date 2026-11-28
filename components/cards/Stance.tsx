@@ -76,8 +76,8 @@ export function StanceInput({
         value={thinking}
         onChange={(event) => onThinking(event.target.value)}
         onKeyDown={(event) => {
-          /* Enter that ends an IME composition is not a submit. */
-          if (event.key === "Enter" && !event.nativeEvent.isComposing) {
+          /* Enter that ends an IME composition is not a submit. Safari reports isComposing as false for it, but keyCode 229. */
+          if (event.key === "Enter" && !event.nativeEvent.isComposing && event.keyCode !== 229) {
             event.preventDefault();
             onSubmit();
           }

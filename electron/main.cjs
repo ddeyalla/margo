@@ -302,11 +302,16 @@ const stopLeftoverServer = async () => {
     return false;
   }
   if (!Number.isInteger(pid) || pid <= 1) return false;
-  // A pid can be reused by another program. Stop it only when its command runs our own server.js, by full path.
+  // A pid can be reused by another program. Stop it only when its command is our own binary running our own server.js, by full path.
   // The pid file holds "pid path". An old file holds the pid only, so the path of the bundled server is used then.
   const serverJs = recorded || (findServerDir() ? path.join(findServerDir(), "server.js") : null);
   const command = await new Promise((resolve) => execFile("ps", ["-p", String(pid), "-o", "command="], (error, out) => resolve(error ? "" : out)));
-  if (!serverJs || !command.includes(serverJs)) {
+  // The server is started as `<this app's binary> <server.js>` with no other argument. So the command must be that
+  // pair exactly. A command that only contains the path, such as an editor that opens the file, is not our server.
+  const line = command.trim();
+  const suffix = serverJs ? ` ${serverJs}` : null;
+  const binary = suffix && line.endsWith(suffix) ? line.slice(0, -suffix.length) : null;
+  if (!binary || path.basename(binary) !== path.basename(process.execPath)) {
     fs.rmSync(pidPath, { force: true });
     return false;
   }

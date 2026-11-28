@@ -1,5 +1,5 @@
 import { randomBytes } from "node:crypto";
-import { mkdir, open, readFile, rm, stat, utimes } from "node:fs/promises";
+import { mkdir, open, readFile, rm, stat } from "node:fs/promises";
 import path from "node:path";
 
 /*
@@ -113,6 +113,28 @@ const takeOver = async (lock: string, judged: Held): Promise<void> => {
   }
 };
 
+/**
+ * Touches the lock only when it is still ours. The token is read from the open file and the time is set on that same
+ * open file, so a lock that is replaced between the two steps is not touched: the call reaches the old file only.
+ * One taken over as stale belongs to someone else now, and must not look alive.
+ */
+const touch = async (lock: string, token: string): Promise<void> => {
+  let handle;
+  try {
+    handle = await open(lock, "r");
+  } catch (error) {
+    if (isMissing(error)) return;
+    throw error;
+  }
+  try {
+    if ((await handle.readFile("utf8")) !== token) return;
+    const now = new Date();
+    await handle.utimes(now, now);
+  } finally {
+    await handle.close();
+  }
+};
+
 const acquire = async (lock: string): Promise<() => Promise<void>> => {
   const token = `${process.pid}:${randomBytes(8).toString("hex")}`;
   for (let wait = 1; !(await create(lock, token)); wait = Math.min(wait * 2, MAX_WAIT_MS)) {
@@ -123,14 +145,7 @@ const acquire = async (lock: string): Promise<() => Promise<void>> => {
     await sleep(wait + Math.random() * wait);
   }
   const beat = setInterval(() => {
-    /* Only our own lock is touched: one taken over as stale belongs to someone else now, and must not look alive. */
-    void look(lock)
-      .then((held) => {
-        if (held?.token !== token) return;
-        const now = new Date();
-        return utimes(lock, now, now);
-      })
-      .catch(() => undefined);
+    void touch(lock, token).catch(() => undefined);
   }, BEAT_MS);
   beat.unref();
   return async () => {

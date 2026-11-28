@@ -99,6 +99,9 @@ export async function POST(request: Request) {
             } else if (written.usage && thread.compaction) {
               /* No new summary, but the tokens were billed: keep them with the summary the thread has. */
               await turn.compact({ ...thread.compaction, usage: spent });
+            } else if (written.usage) {
+              /* No summary yet to keep them with: keep the billed tokens on the thread. */
+              await turn.noteSummaryUsage(written.usage);
             }
           }
         } catch (error) {

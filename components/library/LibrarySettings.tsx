@@ -5,6 +5,7 @@ import { Settings2 } from "lucide-react";
 import { Button } from "@/components/ui";
 import { ThemeControl } from "@/components/ui/theme";
 import { FolderForm, type FolderValue } from "./FolderForm";
+import { LibraryNotices } from "./LibraryNotices";
 
 /**
  * A "Settings" button for the library heading. It opens the app's colours and its folders in a panel that grows
@@ -32,6 +33,7 @@ export function LibrarySettings({ books, notes }: { books: FolderValue; notes: F
 
   return (
     <div ref={rootRef} className="relative">
+      <LibraryNotices />
       <Button onClick={() => setOpen((value) => !value)} aria-expanded={open} aria-haspopup="dialog">
         <Settings2 />
         Settings

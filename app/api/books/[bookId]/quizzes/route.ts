@@ -94,10 +94,12 @@ export const POST = withBook(async (found) => {
     if (!answers || !answers.length) return badRequest("Expected answers: [{ questionId, correct, confidence?, thinking?, turn?, again? }].");
     const kind = body.kind === "retest" ? "retest" : "test";
     const retestOf = typeof body.retestOf === "string" ? body.retestOf.slice(0, 40) : undefined;
+    /* The ids of the questions the sitting selected. Only these can count. */
+    const asked = Array.isArray(body.asked) ? body.asked.filter((id): id is string => typeof id === "string").map((id) => id.slice(0, 100)).slice(0, 200) : undefined;
     let known = false;
     const saved = await updateBookState(book.id, (state) => {
       const now = new Date();
-      const quizzes = recordSitting(state.quizzes, { chapter, kind, retestOf, answers }, now);
+      const quizzes = recordSitting(state.quizzes, { chapter, kind, retestOf, answers, asked }, now);
       known = quizzes !== null;
       return quizzes ? { ...state, quizzes, cardSets: answeredInBank(state.cardSets, chapter, answers, now) } : state;
     });

@@ -63,7 +63,7 @@ export const isMisleading = (set: CardSet, cueId: string): boolean => misconcept
 
 /** A stance as the reader gave it, cleaned: the line trimmed and capped, empty text and an unset rail stored as null. */
 export const cleanStance = (confidence: number | null, thinking: string | null): Stance => {
-  /* Cap first, by whole characters, so a long text costs no more work and no pair is split. Then tidy and trim. */
-  const line = thinking ? [...thinking.slice(0, MAX_THINKING * 2)].slice(0, MAX_THINKING).join("").replace(/\s+/g, " ").trim() : "";
+  /* Tidy and trim first, so white space never uses up the budget. Then cap by whole characters, so no pair is split. */
+  const line = thinking ? [...thinking.replace(/\s+/g, " ").trim()].slice(0, MAX_THINKING).join("").trim() : "";
   return { confidence: confidence !== null && isConfidence(confidence) ? confidence : null, thinking: line || null };
 };

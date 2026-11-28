@@ -23,6 +23,7 @@ function useVoiceModel() {
     let alive = true;
     let timer: number | undefined;
     let downloading = false;
+    let known = false;
     const read = async () => {
       try {
         const response = await fetch("/api/voice", { cache: "no-store" });
@@ -31,13 +32,17 @@ function useVoiceModel() {
         if (!alive) return;
         setModel(next);
         setError(null);
+        known = true;
         downloading = next.state === "downloading";
         if (downloading) timer = window.setTimeout(read, 700);
       } catch (failure) {
         if (!alive) return;
         setError(failure instanceof Error ? failure.message : "Could not check the voice.");
-        /* A download in progress is still going: a failed check is tried again. */
-        if (downloading) timer = window.setTimeout(read, 2000);
+        /* A download in progress is still going, and a status never read is still unknown: a failed check is tried again. */
+        if (downloading || !known) {
+          clearTimeout(timer);
+          timer = window.setTimeout(read, downloading ? 2000 : 4000);
+        }
       }
     };
     void read();

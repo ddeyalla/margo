@@ -121,12 +121,11 @@ export const SidePanel = memo(function SidePanel({
           vault={annotations.vault}
           onDraft={onNoteDraft}
           onAdd={(selection, body) => {
-            annotations.addNote(selection, body);
-            onNoteDraft(null);
+            /* The draft stays until the note is saved, so a failed save keeps the typed text. */
+            void annotations.addNote(selection, body).then((ok) => ok && onNoteDraft(null));
           }}
           onEdit={(id, body) => {
-            annotations.editNote(id, body);
-            onNoteDraft(null);
+            void annotations.editNote(id, body).then((ok) => ok && onNoteDraft(null));
           }}
           onRemove={annotations.removeNote}
           onJump={onJump}

@@ -23,6 +23,8 @@ describe("fitBlocks", () => {
     const kept = fitBlocks(blocks, 10_000);
     const size = kept.reduce((sum, block) => sum + block.text.length, 0);
     expect(size).toBeLessThanOrEqual(10_000 + 990);
+    /* It must not drop most of the text: a kept set near the limit is at least the limit less one long block. */
+    expect(size).toBeGreaterThanOrEqual(10_000 - 990);
     expect(kept[0]).toBe(blocks[0]);
   });
 });

@@ -124,6 +124,11 @@ async function* run(turn: TutorTurn, signal: AbortSignal): AsyncGenerator<TutorE
       held = null;
       break;
     }
+    /* Any other event lets the held usage go first, so a failed turn still reports what it used, before its error. */
+    if (held) {
+      yield held;
+      held = null;
+    }
     yield event;
   }
   if (held) yield held;

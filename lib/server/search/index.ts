@@ -637,7 +637,7 @@ export const bookText = async (
     }
   }
   if (!extract) return null;
-  const { stored } = await extractOnce(
+  const { stored, written } = await extractOnce(
     library,
     root,
     dataDir,
@@ -645,6 +645,8 @@ export const bookText = async (
     book,
     fingerprint,
   );
+  /* The book changed while it was read, so this text is of an old file. It is not returned; the next call reads again. */
+  if (!written) return null;
   return asBookText(stored);
 };
 

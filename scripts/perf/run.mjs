@@ -54,6 +54,8 @@ const TARGETS = {
   "lag.main_idle_p99_ms": ms(10, 50),
   "lag.main_active_p99_ms": ms(10, 50),
   "lag.server_idle_p99_ms": ms(10, 50),
+  "lag.web_server_idle_p99_ms": ms(10, 50),
+  "glance.carried_live_first_text_p50_ms": ms(1000, 1000),
   "lag.server_load_p99_ms": ms(10, 50),
   "renderer.open_book_ms": ms(1000, 2500),
   "renderer.inp_ms": ms(200, 500),
@@ -66,7 +68,7 @@ const apiTarget = (name) => (/^page\./.test(name) ? ms(200, 600) : /file|cover/.
 const targetFor = (metric) => {
   if (TARGETS[metric]) return TARGETS[metric];
   let m = /^((?:api|page)\..+)\.(ttfb_p50|ttfb_p95|first)_ms$/.exec(metric);
-  if (m) { const t = apiTarget(m[1]); return m[2] === "ttfb_p50" ? t : ms(t.great * 2, t.ok * 2); }
+  if (m) { const t = apiTarget(m[1]); return m[2] === "ttfb_p95" ? ms(t.great * 2, t.ok * 2) : t; }
   m = /^bundle\.(.+)\.first_load_gz_kb$/.exec(metric);
   if (m) return T(170, 350, "KB");
   return null;
@@ -285,7 +287,7 @@ const phaseServer = async (tmp) => {
     ];
     resetLag([child.pid]); await sleep(5000);
     const idle = readProbes(probeDir).server?.[0];
-    add("lag.server_idle_p99_ms", idle?.lag.p99 ?? null, "ms", `5 s idle, ${idle?.samples} samples`);
+    add("lag.web_server_idle_p99_ms", idle?.lag.p99 ?? null, "ms", `5 s idle, ${idle?.samples} samples`);
     resetLag([child.pid]);
     for (const [name, method, p, body] of routes) {
       const samples = [];
@@ -307,8 +309,8 @@ const phaseServer = async (tmp) => {
     add("mem.server_rss_after_load_mb", psAll().find((p) => p.pid === child.pid).rssKB / 1024, "MB", "after the request run");
     if (!glance) skip("api.glance_cached", "No saved glance in the data folder.");
     const live = historicGlance(dataDir);
-    if (live.length) add("glance.live_first_text_p50_ms", median(live), "ms", `measured earlier by the app (glances.jsonl, ${live.length} live glances, p95 ${pct(live, 95)}). Rule: under 1000 ms.`);
-    skip("api.glance_live", "Live glance calls a model. Not run here. See glance.live_first_text_p50_ms.");
+    if (live.length) add("glance.carried_live_first_text_p50_ms", median(live), "ms", `carried over, not measured in this run: measured earlier by the app (glances.jsonl, ${live.length} live glances, p95 ${pct(live, 95)}). Rule: under 1000 ms.`);
+    skip("api.glance_live", "Live glance calls a model. Not run here. See glance.carried_live_first_text_p50_ms.");
   } finally {
     await stop(child);
   }
@@ -380,6 +382,8 @@ const runElectron = async (tmp, ud, book, runIndex) => {
   try {
     // Poll the server and the window target from here. Both polls are light.
     const serverP = waitHealth(port, t0, el).then((v) => (m.server_ready = v));
+    // Without this, a failure before the await below is an unhandled rejection. The await still throws it.
+    serverP.catch(() => {});
     let target = null;
     while (!target && Date.now() - t0 < 60_000) {
       if (el.exitCode !== null) throw new Error(`Electron exited with ${el.exitCode}`);

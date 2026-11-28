@@ -103,17 +103,25 @@ const foldedImages = (
   thread: Thread,
   keepFrom: number,
   images: ReadonlyMap<string, Buffer>,
-): TutorImage[] =>
-  thread.messages
-    .slice(thread.compaction?.keepFrom ?? 1, keepFrom)
-    .flatMap((message) => message.attachments ?? [])
-    .flatMap((attachment): TutorImage[] => {
+): TutorImage[] => {
+  const found: { mediaType: TutorImage["mediaType"]; bytes: Buffer }[] = [];
+  /* The cap is applied before encoding, so a long image-heavy thread does not encode images that are never sent. */
+  for (const message of thread.messages.slice(
+    thread.compaction?.keepFrom ?? 1,
+    keepFrom,
+  )) {
+    for (const attachment of message.attachments ?? []) {
       const bytes = images.get(attachment.id);
-      return bytes
-        ? [{ mediaType: attachment.mediaType, data: bytes.toString("base64") }]
-        : [];
-    })
-    .slice(0, MAX_SUMMARY_IMAGES);
+      if (bytes && found.length < MAX_SUMMARY_IMAGES)
+        found.push({ mediaType: attachment.mediaType, bytes });
+    }
+    if (found.length >= MAX_SUMMARY_IMAGES) break;
+  }
+  return found.map(({ mediaType, bytes }) => ({
+    mediaType,
+    data: bytes.toString("base64"),
+  }));
+};
 
 /** How long a thread waits after a summary failed, so a failing summary is not billed again on every send. */
 const SUMMARY_RETRY_MS = 60_000;

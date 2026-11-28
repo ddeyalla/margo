@@ -6,7 +6,8 @@ import { createUnique } from "@/lib/server/notes-folder";
 import { listNotes } from "@/lib/server/notes";
 
 describe("notes cache and temp files", () => {
-  it("does not keep a failed read", async () => {
+  /* Root can read a file with mode 0o000, so the unreadable-file case only holds for other users. */
+  it.skipIf(process.getuid?.() === 0)("does not keep a failed read", async () => {
     const dir = await mkdtemp(path.join(os.tmpdir(), "margo-notes-"));
     const file = path.join(dir, "a.md");
     await writeFile(file, "#tagone");

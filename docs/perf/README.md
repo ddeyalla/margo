@@ -42,7 +42,7 @@ Use `--root <dir>` to measure another checkout, for example a clean worktree. Th
 
 Notes:
 
-- The glance rule is under 1 s to the first text. A live glance calls a model. The harness does not call it. It reads the live `firstMs` values that the app wrote to `glances.jsonl` (`glance.live_first_text_p50_ms`). It times the saved (cached) glance route.
+- The glance rule is under 1 s to the first text. A live glance calls a model. The harness does not call it. It reads the live `firstMs` values that the app wrote to `glances.jsonl` (`glance.carried_live_first_text_p50_ms`, carried over from earlier runs, not measured at the commit). It times the saved (cached) glance route.
 - The observer for INP has a floor of 16 ms. A value of 16 means no interaction was slower.
 - The harness runs the Electron phase 3 times and reports the median. The first launch has an empty HTTP cache.
 - A launch is "cold" for the process, not for the disk cache. The harness cannot clear the macOS file cache.

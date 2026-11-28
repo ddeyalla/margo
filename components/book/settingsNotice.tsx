@@ -7,7 +7,8 @@ import { createStore, useStore } from "@/components/ui/store";
 /** How long the notice stays. */
 const NOTICE_MS = 5000;
 
-const message = createStore<string | null>(null);
+/* An object, so the same text shown twice is two notices, each with its own timer. */
+const message = createStore<{ text: string } | null>(null);
 
 /**
  * Saves a setting or a book's state and tells the reader when it was not saved. Returns true when it was saved.
@@ -16,34 +17,35 @@ const message = createStore<string | null>(null);
 export async function saved(save: () => Promise<Response>, what: string): Promise<boolean> {
   const result = await save();
   if (result.ok) return true;
-  message.set(`Could not save ${what}. It will be as before when you reopen.`);
+  message.set({ text: `Could not save ${what}. It will be as before when you reopen.` });
   return false;
 }
 
 /** Shows a short notice that goes away by itself. */
 export function notify(text: string) {
-  message.set(text);
+  message.set({ text });
 }
 
 /** A short notice for a setting that was not saved. It goes away by itself. */
 export function SettingsNotice() {
-  const text = useStore(message, (value) => value);
+  const notice = useStore(message, (value) => value);
+  const text = notice?.text;
   const box = useRef<HTMLDivElement>(null);
   /* A popover sits on the top layer, above a modal dialog that is open. A fixed box would be hidden behind it. */
   useEffect(() => {
     const element = box.current;
-    if (!text || !element) return;
+    if (!notice || !element) return;
     try {
       if (!element.matches(":popover-open")) element.showPopover();
     } catch {
       /* No popover support: the box stays a fixed box. */
     }
-  }, [text]);
+  }, [notice]);
   useEffect(() => {
-    if (!text) return;
+    if (!notice) return;
     const timer = setTimeout(() => message.set(null), NOTICE_MS);
     return () => clearTimeout(timer);
-  }, [text]);
+  }, [notice]);
   if (!text) return null;
   return (
     <div

@@ -54,7 +54,8 @@ export interface ReaderHandle {
   /** Reads the current selection with its surrounding text and anchor. */
   getSelection(): SelectionContext | null;
   clearSelection(): void;
-  goTo(anchor: Anchor): Promise<void>;
+  /** Gives false when the book is not ready to move yet, so the caller can try again. */
+  goTo(anchor: Anchor): Promise<boolean>;
   /**
    * Goes to a quoted passage and says whether it is still there: false when the anchor no longer resolves in this
    * copy of the book, or lands on other text, as after a re-import of a different edition.

@@ -40,7 +40,8 @@ export const fitBlocks = <T extends { text: string }>(blocks: readonly T[], max 
   let kept = 0;
   let seen = 0;
   return blocks.filter((block) => {
-    const take = kept <= keep * seen;
+    /* A later block that would take the text past `max` is skipped, so one long block cannot break the budget. */
+    const take = kept <= keep * seen && (kept === 0 || kept + block.text.length <= max);
     seen += block.text.length;
     if (take) kept += block.text.length;
     return take;

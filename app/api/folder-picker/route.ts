@@ -12,7 +12,7 @@ const PROMPTS = {
 /** AppleScript's "User canceled." */
 const CANCELLED = /-128/;
 
-/** The dialog that is open now. A second request while it is open waits for the same answer. */
+/** The dialog that is open now. A second request for the same folder waits for the same answer. */
 let open: { kind: string; answer: Promise<string> } | null = null;
 
 /**
@@ -26,7 +26,10 @@ export async function POST(request: Request) {
   const kind = body?.kind === "notes" ? "notes" : "books";
   try {
     /* `activate` brings the dialog in front of the browser rather than behind it. */
-    if (!open || open.kind !== kind) {
+    /* One dialog at a time: a request for another folder while one is open would stack a second Finder dialog. */
+    if (open && open.kind !== kind)
+      return Response.json({ error: "Another folder dialog is open. Finish it first." }, { status: 409 });
+    if (!open) {
       const answer = run("osascript", ["-e", "activate", "-e", `POSIX path of (choose folder with prompt "${PROMPTS[kind]}")`], { timeout: 10 * 60_000 })
         .then(({ stdout }) => stdout)
         .finally(() => {

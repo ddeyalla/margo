@@ -43,7 +43,7 @@ import { GlanceCard, type GlanceAsk } from "./GlanceCard";
 import { ReadAloudBar } from "./ReadAloudBar";
 import { OpenFailed, PageTurn, SpotlightExit } from "./ReaderChrome";
 import { ReadingFooter } from "./ReadingFooter";
-import { GoDeeperSheet, prefetchPanels, QuizSheet, ReviewSheet } from "./lazyPanels";
+import { GoDeeperSheet, prefetchPanels, QuizSheet, ReviewSheet, SheetWaiting } from "./lazyPanels";
 import { SidePanel } from "./SidePanel";
 import { TOC_WIDTH, TocDrawer, useTocDocked } from "./TocDrawer";
 import { useActivity } from "./useActivity";
@@ -648,7 +648,14 @@ export function BookWorkspace({
                   }}
                 />
               ) : null}
-              {reviewing && providers !== null ? <ReviewSheet bookId={book.id} cards={cards} provider={provider && !unavailable ? provider : null} onClose={closeReview} onJump={jumpTo} /> : null}
+              {/* The card type depends on the tutor, so the cards wait for the provider list. The shell shows and closes meanwhile. */}
+              {reviewing ? (
+                providers !== null ? (
+                  <ReviewSheet bookId={book.id} cards={cards} provider={provider && !unavailable ? provider : null} onClose={closeReview} onJump={jumpTo} />
+                ) : (
+                  <SheetWaiting onClose={closeReview} />
+                )
+              ) : null}
               {!reviewing && !quizChapter && !study.shown && !spotlight && !noticeExit.shown ? (
                 <QuizNotice
                   quizzes={quizzes}

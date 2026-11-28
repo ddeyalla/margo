@@ -1,9 +1,10 @@
-import { mkdir, mkdtemp, readFile, readdir, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { POST as quizzes } from "@/app/api/books/[bookId]/quizzes/route";
-import { cachedGlance } from "@/lib/server/glance";
+import { cachedGlance, glance } from "@/lib/server/glance";
+import { startQuiz } from "@/lib/server/quiz/jobs";
 import { libraryEntriesAfterIndex } from "@/lib/server/courses/planner";
 import {
   readSettings,
@@ -16,6 +17,25 @@ import { scanLibrary } from "@/lib/server/library";
 import type { Provider } from "@/lib/server/tutor/types";
 import type { Thread } from "@/lib/shared/types";
 import { makeEpub } from "./fixtures/books";
+
+/* The quiz route starts a real model job. Here the job is a stub, so the test checks what the route hands it. */
+vi.mock("@/lib/server/quiz/jobs", async (original) => ({
+  ...(await original<typeof import("@/lib/server/quiz/jobs")>()),
+  startQuiz: vi.fn(async () => {}),
+}));
+
+/** A streamed Messages API reply that says `text` and stops. */
+const streamedAnswer = (text: string) =>
+  [
+    ["message_start", { type: "message_start", message: { id: "m", type: "message", role: "assistant", model: "claude-haiku-5-5", content: [], stop_reason: null, stop_sequence: null, usage: { input_tokens: 1, output_tokens: 0 } } }],
+    ["content_block_start", { type: "content_block_start", index: 0, content_block: { type: "text", text: "" } }],
+    ["content_block_delta", { type: "content_block_delta", index: 0, delta: { type: "text_delta", text } }],
+    ["content_block_stop", { type: "content_block_stop", index: 0 }],
+    ["message_delta", { type: "message_delta", delta: { stop_reason: "end_turn", stop_sequence: null }, usage: { output_tokens: 2 } }],
+    ["message_stop", { type: "message_stop" }],
+  ]
+    .map(([event, data]) => `event: ${event}\ndata: ${JSON.stringify(data)}\n\n`)
+    .join("");
 
 const waitFor = async (check: () => Promise<boolean>) => {
   for (let i = 0; i < 100; i++) {
@@ -89,6 +109,7 @@ describe("glance cache", () => {
   });
   afterEach(() => {
     vi.unstubAllEnvs();
+    vi.unstubAllGlobals();
   });
 
   it("falls back to the answer saved for the term alone", async () => {
@@ -105,20 +126,48 @@ describe("glance cache", () => {
   it("does not read an unreadable file as empty, and does not save over it", async () => {
     const file = path.join(dir, "data", "glances", "book-b.json");
     await writeFile(file, "{broken");
+    vi.stubEnv("ANTHROPIC_API_KEY", "test-key");
+    vi.stubGlobal("fetch", vi.fn(async () => new Response(streamedAnswer("Fresh answer"), { headers: { "content-type": "text/event-stream" } })));
     expect(await cachedGlance("book-b", "x", "s")).toBeNull();
+    /* A glance with no saved answer asks the model, and the answer goes to the save path. */
+    const done = await glance({ bookId: "book-b", book: "B", term: "x", sentence: "s" }, () => {}, new AbortController().signal);
+    expect(done.text).toBe("Fresh answer");
     expect(await readFile(file, "utf8")).toBe("{broken");
+    vi.unstubAllGlobals();
   });
 });
 
 describe("quiz labels", () => {
-  it("does not refuse a chapter with more than 200 labels", async () => {
-    const source = await readFile(
-      path.join(process.cwd(), "app/api/books/[bookId]/quizzes/route.ts"),
-      "utf8",
+  let dir: string;
+  beforeEach(async () => {
+    dir = await mkdtemp(path.join(tmpdir(), "margo-quiz-r2a-"));
+    vi.stubEnv("BOOKS_DIR", dir);
+    vi.stubEnv("DATA_DIR", path.join(dir, "data"));
+    await mkdir(path.join(dir, "data"), { recursive: true });
+  });
+  afterEach(async () => {
+    vi.unstubAllEnvs();
+    vi.mocked(startQuiz).mockClear();
+    /* The library's background hash pass may still be writing its index here, so removal retries briefly. */
+    await rm(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
+  });
+
+  it("does not refuse a chapter with more than 200 labels, and passes the first 200 to the quiz job", async () => {
+    await writeFile(path.join(dir, "Rivers.epub"), makeEpub([{ title: "Deltas", paragraphs: ["Silt builds a delta."] }]));
+    const [book] = await scanLibrary(dir, path.join(dir, "data"));
+    const labels = Array.from({ length: 201 }, (_, i) => `label ${i}`);
+    const response = await quizzes(
+      new Request(`http://x/api/books/${book.id}/quizzes`, { method: "POST", body: JSON.stringify({ op: "write", chapter: "Chapter", labels, provider: "api" }) }),
+      { params: Promise.resolve({ bookId: book.id }) },
     );
-    expect(source).toContain(".slice(0, 200)");
-    expect(source).not.toContain("at most 200 labels");
-    expect(typeof quizzes).toBe("function");
+    expect(response.status).toBe(202);
+    expect(startQuiz).toHaveBeenCalledOnce();
+    const passed = vi.mocked(startQuiz).mock.calls[0][2];
+    /* The chapter comes first, then the first 200 labels. The 201st label is dropped, as the route says. */
+    expect(passed).toHaveLength(201);
+    expect(passed[0]).toBe("Chapter");
+    expect(passed).toContain("label 199");
+    expect(passed).not.toContain("label 200");
   });
 });
 

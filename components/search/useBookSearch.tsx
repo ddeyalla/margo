@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { useRouter } from "next/navigation";
 import type { ReaderHandle } from "@/components/reader/types";
-import type { BookFormat, BookId } from "@/lib/shared/types";
+import type { Anchor, BookFormat, BookId } from "@/lib/shared/types";
 import { bookHref, takeArrival } from "./arrival";
 import { SearchDialog } from "./SearchDialog";
 
@@ -25,12 +25,22 @@ export function useBookSearch(
   useEffect(() => {
     arrival.current = takeArrival(book.format) ?? arrival.current;
   }, [book.format]);
+  /* Moves to the anchor. When the book can't move yet, the anchor waits for its first place. */
+  const jump = useCallback(
+    (anchor: Anchor) => {
+      let moved: Promise<boolean> | undefined;
+      const handled = navigate((reader) => (moved = reader.goTo(anchor)));
+      if (handled === false) arrival.current = anchor;
+      else void moved?.then((ok) => ok === false && (arrival.current = anchor)).catch(() => {});
+    },
+    [navigate],
+  );
   const placed = useCallback(() => {
     const anchor = arrival.current;
     if (!anchor) return;
     arrival.current = null;
-    if (navigate((reader) => reader.goTo(anchor)) === false) arrival.current = anchor;
-  }, [navigate]);
+    jump(anchor);
+  }, [jump]);
 
   const dialog = searching ? (
     <SearchDialog
@@ -39,9 +49,8 @@ export function useBookSearch(
       onPick={(picked, hit) => {
         setSearching(false);
         /* The book may not be ready yet. The jump waits for its first place, as for a result in another book. */
-        if (picked.id === book.id) {
-          if (navigate((reader) => reader.goTo(hit.anchor)) === false) arrival.current = hit.anchor;
-        } else router.push(bookHref(picked.id, hit.anchor));
+        if (picked.id === book.id) jump(hit.anchor);
+        else router.push(bookHref(picked.id, hit.anchor));
       }}
     />
   ) : null;

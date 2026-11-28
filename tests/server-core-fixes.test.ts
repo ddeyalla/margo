@@ -1,4 +1,5 @@
-import { appendFile, mkdir, mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
+import { createHash } from "node:crypto";
+import { appendFile, chmod, mkdir, mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { PassThrough } from "node:stream";
@@ -59,10 +60,22 @@ describe("the glance cache", () => {
     vi.stubEnv("BOOKS_DIR", path.join(root, "books"));
     vi.stubEnv("DATA_DIR", path.join(root, "data"));
     await mkdir(path.join(root, "data", "glances"), { recursive: true });
-    await writeFile(path.join(root, "data", "glances", "oldbook.json"), JSON.stringify({ bank: "older answer" }));
+    /* The saved file keys each answer by the word and a short hash of its sentence, as cacheKey in lib/server/glance.ts writes it. */
+    const sentenceKey = (term: string, sentence: string) => `${term}\t${createHash("sha256").update(sentence).digest("hex").slice(0, 12)}`;
+    await writeFile(
+      path.join(root, "data", "glances", "oldbook.json"),
+      JSON.stringify({
+        bank: "older answer",
+        [sentenceKey("bank", "The loan is from the bank.")]: "loan answer",
+        [sentenceKey("bank", "The river bank is muddy.")]: "river answer",
+      }),
+    );
     expect(await cachedGlance("oldbook", "Bank")).toBe("older answer");
+    /* Each sentence gets its own saved answer for the same word. */
+    expect(await cachedGlance("oldbook", "bank", "The loan is from the bank.")).toBe("loan answer");
+    expect(await cachedGlance("oldbook", "bank", "The river bank is muddy.")).toBe("river answer");
     /* A sentence with no answer of its own falls back to the older answer for the word. */
-    expect(await cachedGlance("oldbook", "bank", "The loan is from the bank.")).toBe("older answer");
+    expect(await cachedGlance("oldbook", "bank", "Another bank sentence.")).toBe("older answer");
     expect(await cachedGlance("oldbook", "river", "The river bank.")).toBeNull();
   });
 });
@@ -137,10 +150,12 @@ describe("a local model", () => {
     const running = first.install().catch(() => undefined);
     await vi.waitFor(async () => expect((await readdir(path.join(root, "models"))).length).toBe(1));
     const staging = await readdir(path.join(root, "models"));
+    expect(staging).toHaveLength(1);
     await second.install().catch(() => undefined);
+    /* The running download's folder must still be there, under the same name, after the other install ran. */
+    expect(await readdir(path.join(root, "models"))).toEqual(expect.arrayContaining(staging));
     release();
     await running;
-    expect(staging).toHaveLength(1);
   });
 });
 
@@ -174,10 +189,21 @@ describe("notes files", () => {
     expect(response.status).toBe(409);
   });
 
-  it("does not hide a folder that can not be read as an empty vault", async () => {
-    await expect(listFolderFiles(path.join(root, "file.md", "x"), [".md"])).resolves.toEqual([]);
+  /* Root can open a folder with mode 0o000, so the EACCES case only holds for other users. */
+  it.skipIf(process.getuid?.() === 0)("does not hide a folder that can not be read as an empty vault", async () => {
     await writeFile(path.join(root, "a.md"), "x");
     expect((await listFolderFiles(root, [".md"])).map((file) => file.rel)).toEqual(["a.md"]);
+    /* A folder that is not there is an empty vault. */
+    await expect(listFolderFiles(path.join(root, "missing"), [".md"])).resolves.toEqual([]);
+    /* A folder the reader is not allowed to open is an error, so it never looks like an empty vault. */
+    const locked = path.join(root, "locked");
+    await mkdir(locked);
+    await chmod(locked, 0o000);
+    try {
+      await expect(listFolderFiles(locked, [".md"])).rejects.toMatchObject({ code: "EACCES" });
+    } finally {
+      await chmod(locked, 0o755);
+    }
   });
 
   it("makes a new file in one piece and leaves no temporary file", async () => {
