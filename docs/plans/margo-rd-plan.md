@@ -125,6 +125,7 @@ Write the margin down before the first test. The proposed margin is **20 points*
   - If no key is set, one `claude` CLI process with Haiku stays running. Each glance is one more message to it. The process starts when the book opens and gets one short warm-up message. It restarts after 20 glances and stops after 10 minutes without use.
 - **Cache:** each book saves its answers in `glances/<bookId>.json` in the data folder. A word glanced at again shows at once.
 - **Log:** each glance goes to `glances.jsonl` in the data folder (term, core flag, cached, path `api` or `cli`, time to first text, total time).
+  A glance that the reader lets go of before the answer is logged too, with `aborted: true`, `core: null` and no times. Leave these rows out when you compute time to first text.
 - **Measured speed** (time to first text):
 
   | Version | First text | Full card |
