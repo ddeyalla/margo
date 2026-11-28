@@ -31,6 +31,7 @@ app.setPath("userData", process.env.MARGO_USER_DATA || margoUserData);
 const userData = app.getPath("userData");
 const dataDir = path.join(userData, "data");
 const logPath = path.join(userData, "server.log");
+const pidPath = path.join(userData, "server.pid");
 const windowStatePath = path.join(userData, "window.json");
 
 /** The server process, only when this app started it. */
@@ -90,9 +91,7 @@ const loginShellPath = () =>
     );
   });
 
-const resolvePath = async () => {
-  const fromShell = await loginShellPath();
-  if (fromShell) return fromShell;
+const fallbackPath = () => {
   const home = os.homedir();
   const extras = [
     "/opt/homebrew/bin",
@@ -102,6 +101,53 @@ const resolvePath = async () => {
     path.join(home, ".bun/bin"),
   ];
   return [...new Set([...(process.env.PATH || "").split(":").filter(Boolean), ...extras])].join(":");
+};
+
+// The login shell takes about 450 ms. The last good answer is kept in userData, so a later launch
+// starts the server at once and asks the shell again in the background.
+const shellPathCache = path.join(userData, "shell-path.json");
+
+const readCachedPath = () => {
+  try {
+    const value = JSON.parse(fs.readFileSync(shellPathCache, "utf8")).path;
+    return typeof value === "string" && value.length > 0 ? value : null;
+  } catch {
+    return null;
+  }
+};
+
+const writeCachedPath = (value) => {
+  try {
+    fs.mkdirSync(userData, { recursive: true });
+    const tmp = `${shellPathCache}.${process.pid}.tmp`;
+    fs.writeFileSync(tmp, JSON.stringify({ path: value }));
+    fs.renameSync(tmp, shellPathCache);
+  } catch {
+    // The cache is only a speed-up. The next launch asks the shell again.
+  }
+};
+
+/**
+ * Starts the shell lookup. Returns { ready, current }.
+ * ready: resolves when a PATH is known. With a cached PATH it is already resolved, so the server starts at once.
+ * current(): the PATH to use at this moment. It is the fresh login-shell PATH when that has arrived, else the
+ * cached one. The caller reads it when it spawns the server, so a fresh PATH that arrives before the spawn is used.
+ * A fresh PATH that arrives after the spawn is only written to the cache. The server is NOT restarted for it, so
+ * a CLI that was installed after the cache was written is found at the next launch.
+ */
+const resolvePath = () => {
+  const cached = readCachedPath();
+  let freshPath = null;
+  const fresh = loginShellPath().then((fromShell) => {
+    if (fromShell) {
+      freshPath = fromShell;
+      if (fromShell !== cached) writeCachedPath(fromShell);
+    }
+  });
+  return {
+    ready: cached ? Promise.resolve() : fresh,
+    current: () => freshPath || cached || fallbackPath(),
+  };
 };
 
 /** `<userData>/.env`: KEY=VALUE lines, `#` comments, optional `export` and quotes. */
@@ -156,14 +202,41 @@ const startServer = (serverDir, shellPath) => {
     DATA_DIR: dataDir,
     NODE_ENV: "production",
   };
+  // Keep the last three logs. Two quick restarts after a crash must not erase the crash log.
+  // An empty log is not worth a slot, so it is overwritten.
+  try {
+    if (fs.statSync(logPath).size > 0) {
+      for (const n of [2, 1]) {
+        try {
+          fs.renameSync(`${logPath}.${n}`, `${logPath}.${n + 1}`);
+        } catch {
+          // That older log does not exist yet.
+        }
+      }
+      fs.renameSync(logPath, `${logPath}.1`);
+    }
+  } catch {
+    // No old log yet.
+  }
   const log = fs.openSync(logPath, "w");
-  server = spawn(process.execPath, [path.join(serverDir, "server.js")], {
+  const serverJs = path.join(serverDir, "server.js");
+  server = spawn(process.execPath, [serverJs], {
     cwd: serverDir,
     env,
     stdio: ["ignore", log, log],
   });
   fs.closeSync(log); // the child has its own copy
+  try {
+    fs.writeFileSync(pidPath, `${server.pid} ${serverJs}`);
+  } catch {
+    // Without the file, a leftover server cannot be found at the next launch.
+  }
   server.on("exit", (code, signal) => {
+    try {
+      fs.unlinkSync(pidPath);
+    } catch {
+      // Already gone.
+    }
     serverExit = { code, signal };
     if (launched && !quitting) void offerRestart(serverExit);
   });
@@ -207,9 +280,54 @@ const waitForServer = async () => {
   while (Date.now() < deadline) {
     if (serverExit) throw new Error(`The server stopped (code ${serverExit.code ?? serverExit.signal ?? "unknown"}).`);
     if ((await probe(1000)) === "ours") return;
-    await sleep(250);
+    await sleep(100);
   }
   throw new Error("The server did not answer within 30 seconds.");
+};
+
+/**
+ * A server this app started before, left running after a crash or a SIGKILL. It may be an older bundle.
+ * Only a server with a pid file is ours. A dev server has none, so it is never stopped here.
+ * Returns true once the port is free.
+ */
+const stopLeftoverServer = async () => {
+  let pid;
+  let recorded = null;
+  try {
+    const text = fs.readFileSync(pidPath, "utf8").trim();
+    const space = text.indexOf(" ");
+    pid = Number(space === -1 ? text : text.slice(0, space));
+    if (space !== -1) recorded = text.slice(space + 1).trim() || null;
+  } catch {
+    return false;
+  }
+  if (!Number.isInteger(pid) || pid <= 1) return false;
+  // A pid can be reused by another program. Stop it only when its command runs our own server.js, by full path.
+  // The pid file holds "pid path". An old file holds the pid only, so the path of the bundled server is used then.
+  const serverJs = recorded || (findServerDir() ? path.join(findServerDir(), "server.js") : null);
+  const command = await new Promise((resolve) => execFile("ps", ["-p", String(pid), "-o", "command="], (error, out) => resolve(error ? "" : out)));
+  if (!serverJs || !command.includes(serverJs)) {
+    fs.rmSync(pidPath, { force: true });
+    return false;
+  }
+  try {
+    process.kill(pid, "SIGTERM");
+  } catch {
+    fs.rmSync(pidPath, { force: true }); // the process is gone, so the file is stale
+    return false;
+  }
+  const deadline = Date.now() + STOP_TIMEOUT_MS;
+  while (Date.now() < deadline && (await probe(500)) !== "free") await sleep(100);
+  if ((await probe(500)) !== "free") {
+    try {
+      process.kill(pid, "SIGKILL");
+    } catch {
+      // Already gone.
+    }
+    await sleep(300);
+  }
+  fs.rmSync(pidPath, { force: true });
+  return (await probe(500)) === "free";
 };
 
 // ---- Window -------------------------------------------------------------------------------
@@ -368,12 +486,14 @@ const launch = async () => {
   if (found === "other") {
     return fail(`Port ${PORT} is in use`, `Another program is using port ${PORT}, so Margo cannot start. Close that program and open Margo again.`);
   }
+  if (found === "ours" && (await stopLeftoverServer())) found = "free";
   if (found === "free") {
     const serverDir = findServerDir();
     if (!serverDir) {
       return fail("No server to start", "There is no built server. Run `npm run app:server` in the project folder, then `npm run app`.");
     }
-    startServer(serverDir, await shellPath);
+    await shellPath.ready;
+    startServer(serverDir, shellPath.current());
     try {
       await waitForServer();
     } catch (error) {
