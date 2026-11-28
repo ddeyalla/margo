@@ -33,13 +33,13 @@ async function CourseView({ params }: Pick<PageProps<"/course/[id]">, "params">)
   if (!course) notFound();
   const now = new Date();
   const [progress, quizzes, mastery, activity] = await Promise.all([readingProgress(course), stepQuizzes(course), masteryOf(course, now), readActivity().catch(emptyActivity)]);
-  const week = dayTimes(activity, lastDays(now), new Set(courseSteps(course).map((step) => step.bookId)));
+  const present = course.books.filter((book) => book.bookId);
+  const week = dayTimes(activity, lastDays(now), new Set([...courseSteps(course).map((step) => step.bookId), ...present.map((book) => book.bookId!)]));
   const states = new Map(
     stepStates(courseSteps(course), new Set([...quizzes].filter(([, quiz]) => quiz.passed).map(([key]) => key))).map((state) => [stepKey(state.bookId, state.chapter), state]),
   );
   const passedCount = [...states.values()].filter((state) => state.passed).length;
   const books = new Map(course.books.map((book) => [book.key, book]));
-  const present = course.books.filter((book) => book.bookId);
   const started = present.filter((book) => progress.get(book.bookId!) !== null).length;
 
   return (
@@ -91,10 +91,10 @@ async function CourseView({ params }: Pick<PageProps<"/course/[id]">, "params">)
                     <p className="text-body text-fog">{book?.title ?? reading.book}</p>
                     <ul className="flex flex-col gap-0.5 pl-3">
                       {reading.chapters.map((chapter, c) => (
-                        <li key={c} className={`flex items-baseline gap-2 text-label leading-snug ${chapter.inBook || !book?.bookId ? "text-prose/80" : "text-dim"}`}>
+                        <li key={c} className={`flex items-baseline gap-2 text-label leading-snug ${chapter.inBook || chapter.unchecked || !book?.bookId ? "text-prose/80" : "text-dim"}`}>
                           <span className="min-w-0">
                             {chapter.title}
-                            {!chapter.inBook && book?.bookId ? " (not found in your copy)" : null}
+                            {!chapter.inBook && !chapter.unchecked && book?.bookId ? " (not found in your copy)" : null}
                           </span>
                           {book?.bookId && chapter.inBook ? (
                             <ChapterStatus

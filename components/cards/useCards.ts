@@ -121,9 +121,21 @@ export function useCards(bookId: BookId, initial: CardSet[], initialLoad: DailyL
   const dismissNotice = useCallback(() => setNotice(null), []);
 
   /* Shown at once and saved for every book: the limit is the reader's, not this book's. */
-  const setLoad = useCallback((next: DailyLoad) => {
+  const savedLoad = useRef(initialLoad);
+  /* Counts the saves. A save that failed after a newer one began must not put an old number back. */
+  const loadCalls = useRef(0);
+  const setLoad = useCallback(async (next: DailyLoad) => {
+    const call = ++loadCalls.current;
     setLoadState(next);
-    void patchSettings({ dailyLoad: next });
+    try {
+      const result: unknown = await patchSettings({ dailyLoad: next });
+      if (result instanceof Response && !result.ok) throw new Error(`Saving the daily limit failed with ${result.status}.`);
+      savedLoad.current = next;
+    } catch (error) {
+      /* Show what is really saved, not the number that failed to save. A newer save owns the box now. */
+      if (call === loadCalls.current) setLoadState(savedLoad.current);
+      setNotice({ kind: "error", text: error instanceof Error ? error.message : "The daily limit couldn't be saved." });
+    }
   }, []);
 
   return useMemo(() => ({ sets, jobs, notice, load, setLoad, dismissNotice, make, change }), [sets, jobs, notice, load, setLoad, dismissNotice, make, change]);

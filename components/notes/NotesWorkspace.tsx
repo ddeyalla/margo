@@ -31,7 +31,11 @@ const DISK_CHECK_MS = 2500;
 
 const api = { save: saveNoteFile, change: fetchNoteChange, open: fetchNote };
 
-type Notice = { kind: "conflict"; copy: string; deleted: boolean } | { kind: "gone" } | { kind: "error"; message: string };
+type Notice = { kind: "conflict"; copy: string; deleted: boolean } | { kind: "gone" } | { kind: "error"; message: string }
+  /* The open note could not be saved, so it stays. `next` is where the reader wanted to go; the reader may leave without saving. */
+  | { kind: "blocked"; message: string; next: string | null; history: "push" | "replace" | "none" };
+
+const COPIED = " The text is copied.";
 
 const urlFor = (path: string | null) => (path ? `/notes?${new URLSearchParams({ path })}` : "/notes");
 
@@ -79,17 +83,43 @@ export function NotesWorkspace({ initialIndex, notesDir }: { initialIndex: Notes
     async (path: string | null, history: "push" | "replace" | "none" = "push") => {
       /* Only the latest request opens its note, however the earlier ones' saves and reads finish. */
       const turn = ++openTurn.current;
-      const previous = sessionRef.current;
-      if (previous) {
-        sessionRef.current = null;
-        await previous.flush();
-        previous.close();
+      /* The open note stays attached, and editable, until the next one is ready: words typed meanwhile still save. */
+      const failed = "This note could not be saved, so it stays open. Your text is still here.";
+      /* Stay on the open note: show the error and put the address back. */
+      const stay = () => {
+        if (turn !== openTurn.current) return;
+        setLoading(false);
+        setNotice({ kind: "blocked", message: failed, next: path, history });
+        const shown = sessionRef.current;
+        if (shown && new URLSearchParams(window.location.search).get("path") !== shown.path) window.history.replaceState(null, "", urlFor(shown.path));
+      };
+      /* Saves what was typed since, then closes the open note. False when that text could not be saved: the note stays. */
+      const leave = async () => {
+        for (;;) {
+          const previous = sessionRef.current;
+          if (!previous) return true;
+          if (!(await previous.flush())) {
+            stay();
+            return false;
+          }
+          if (turn !== openTurn.current) return false;
+          if (previous.unsaved()) continue;
+          previous.close();
+          sessionRef.current = null;
+          return true;
+        }
+      };
+      if (sessionRef.current && !(await sessionRef.current.flush())) {
+        stay();
+        return;
       }
       if (turn !== openTurn.current) return;
       setNotice(null);
       if (history === "push") window.history.pushState(null, "", urlFor(path));
       else if (history === "replace") window.history.replaceState(null, "", urlFor(path));
       if (!path) {
+        if (!(await leave())) return;
+        setLoading(false);
         setNote(null);
         return;
       }
@@ -102,18 +132,24 @@ export function NotesWorkspace({ initialIndex, notesDir }: { initialIndex: Notes
         failure = { kind: "error", message: error instanceof Error ? error.message : String(error) };
       }
       if (turn !== openTurn.current) return;
-      setLoading(false);
       if (!opened) {
+        if (!(await leave())) return;
+        setLoading(false);
         setNote(null);
         setNotice(failure);
         return;
       }
+      if (!(await leave())) return;
+      setLoading(false);
       clearEmbedCache();
       const session = new NoteSession(opened.path, opened, api, {
         replace: (text) => editorRef.current?.setText(text),
         status: (next, error) => {
+          /* A session that was closed or replaced may still finish a save: its news is old. */
+          if (sessionRef.current !== session) return;
           setStatus(next);
-          if (next === "error" && error) setNotice({ kind: "error", message: error });
+          /* A "blocked" notice has the way out; each failed retry must not replace it. */
+          if (next === "error" && error) setNotice((now) => (now?.kind === "blocked" ? now : { kind: "error", message: error }));
         },
         conflict: (copy, deleted) => {
           void refreshIndex();
@@ -180,6 +216,38 @@ export function NotesWorkspace({ initialIndex, notesDir }: { initialIndex: Notes
       window.removeEventListener("pagehide", onUnload);
     };
   }, [refreshIndex]);
+
+  /* Leaving the page by a link skips `pagehide`: send the last edit as the workspace unmounts. */
+  useEffect(
+    () => () => {
+      const session = sessionRef.current;
+      const pending = session?.unsaved();
+      if (session && pending) void saveNoteFile(session.path, pending.text, pending.baseHash, true).catch(() => undefined);
+    },
+    [],
+  );
+
+  /** The reader gave up the unsaved text of the open note: close it without a save, then go where they wanted. */
+  const leaveUnsaved = useCallback(
+    async (next: string | null, history: "push" | "replace" | "none") => {
+      sessionRef.current?.close();
+      sessionRef.current = null;
+      setStatus("saved");
+      await open(next, history);
+    },
+    [open],
+  );
+
+  const copyText = useCallback(async () => {
+    try {
+      await navigator.clipboard.writeText(editorRef.current?.getText() ?? "");
+      setNotice((now) =>
+        now && (now.kind === "blocked" || now.kind === "error") && !now.message.endsWith(COPIED) ? { ...now, message: `${now.message}${COPIED}` } : now,
+      );
+    } catch {
+      /* The clipboard is not allowed: the text is still in the editor. */
+    }
+  }, []);
 
   const allPaths = useCallback(() => [...indexRef.current.notes, ...indexRef.current.books].map((n) => n.path), []);
 
@@ -305,7 +373,14 @@ export function NotesWorkspace({ initialIndex, notesDir }: { initialIndex: Notes
         </header>
         <div className="min-h-0 flex-1 overflow-y-auto">
           <div className="mx-auto w-full max-w-[740px] px-8 pb-10">
-            {notice ? <NoticeBar notice={notice} onOpen={(path) => void open(path)} onDismiss={() => setNotice(null)} /> : null}
+            {notice ? <NoticeBar
+                notice={notice}
+                canCopy={!!note && (notice.kind === "blocked" || status === "error")}
+                onOpen={(path) => void open(path)}
+                onLeave={(next, history) => void leaveUnsaved(next, history)}
+                onCopy={() => void copyText()}
+                onDismiss={() => setNotice(null)}
+              /> : null}
             {note ? (
               <>
                 <h2 className="mb-3 mt-6 text-large font-bold leading-tight text-paper">{noteTitle(note.path)}</h2>
@@ -348,7 +423,21 @@ function SaveState({ status }: { status: SaveStatus }) {
   return <span className={clsx("shrink-0 text-caption", status === "error" ? "text-danger" : "text-dim")}>{text}</span>;
 }
 
-function NoticeBar({ notice, onOpen, onDismiss }: { notice: Notice; onOpen(path: string): void; onDismiss(): void }) {
+function NoticeBar({
+  notice,
+  canCopy,
+  onOpen,
+  onLeave,
+  onCopy,
+  onDismiss,
+}: {
+  notice: Notice;
+  canCopy: boolean;
+  onOpen(path: string): void;
+  onLeave(next: string | null, history: "push" | "replace" | "none"): void;
+  onCopy(): void;
+  onDismiss(): void;
+}) {
   let body: React.ReactNode;
   if (notice.kind === "conflict") {
     const copy = (
@@ -370,6 +459,16 @@ function NoticeBar({ notice, onOpen, onDismiss }: { notice: Notice; onOpen(path:
     <div role="status" className="mt-4 flex items-start gap-2.5 rounded-md bg-panel-raised px-3 py-2.5 text-label text-fog shadow-chip">
       <TriangleAlert aria-hidden className="mt-px size-3.5 shrink-0 text-highlight-strong" />
       <p className="min-w-0 flex-1">{body}</p>
+      {canCopy ? (
+        <button type="button" onClick={onCopy} className="shrink-0 text-dim hover:text-paper">
+          Copy text
+        </button>
+      ) : null}
+      {notice.kind === "blocked" ? (
+        <button type="button" onClick={() => onLeave(notice.next, notice.history)} className="shrink-0 text-dim hover:text-paper">
+          Leave without saving
+        </button>
+      ) : null}
       <button type="button" onClick={onDismiss} className="shrink-0 text-dim hover:text-paper">
         Dismiss
       </button>

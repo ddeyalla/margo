@@ -60,10 +60,16 @@ export function useOpeningNotice({
     greeting.current = null;
     const { position } = here;
     const chapterLabel = here.place?.chapter?.label ?? null;
-    const glimpse = hello.resume ? readerRef.current?.peek(position) ?? null : null;
+    const glimpse = hello.resume ? (readerRef.current?.peek(position) ?? null) : null;
     setNotice({
       resume: hello.resume
-        ? { glimpse: glimpse?.text ?? null, before: glimpse?.before ?? null, chapter: chapterLabel, fraction: position.fraction, marks: recentMarks(highlights, notes, chapterLabel) }
+        ? {
+            glimpse: glimpse?.text ?? null,
+            before: glimpse?.before ?? null,
+            chapter: chapterLabel,
+            fraction: position.fraction,
+            marks: recentMarks(highlights, notes, chapterLabel),
+          }
         : null,
       due: hello.due,
     });
@@ -80,7 +86,9 @@ export function useOpeningNotice({
     (move: (reader: ReaderHandle) => unknown) => {
       dismiss();
       const reader = readerRef.current;
-      if (reader) void move(reader);
+      if (!reader) return false;
+      void move(reader);
+      return true;
     },
     [dismiss, readerRef],
   );

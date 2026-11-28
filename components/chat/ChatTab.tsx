@@ -24,6 +24,7 @@ import { SentBoard } from "./BoardChip";
 import { answerChanges } from "@/components/board/link";
 import { AnswerSources, CitationsContext, MessageQuotes, type Citations, type QuoteDraft } from "./Quotes";
 import { useImageDraft } from "./useImageDraft";
+import { draftKey } from "./drafts";
 import { awaitsAnswer, useCompacting, useStreaming, type FailedTurn, type LiveAnswer, type MessageDraft, type QueuedMessage, type Tutor } from "./useTutor";
 
 const when = new Intl.DateTimeFormat("en", { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
@@ -49,6 +50,9 @@ const staggerRow = (stagger: boolean, index: number, last: number, onEnd: () => 
     : null;
 
 type StaggerRow = ReturnType<typeof staggerRow>;
+
+/** The place of the draft written in the thread list, away from any one thread. */
+const LIST_DRAFT = "list";
 
 export function ChatTab({
   shown,
@@ -178,7 +182,7 @@ function Threads({
   quotes: QuoteDraft;
 }) {
   const { failure } = tutor;
-  const images = useImageDraft(tutor.bookId);
+  const images = useImageDraft(tutor.bookId, LIST_DRAFT);
   return (
     <DropArea onFiles={images.add} enabled={!unavailable} className="flex min-h-0 flex-1 flex-col">
       {failure ? <FailureNote failure={failure} onRetry={failure.request ? onRetry : null} className="mx-3 mt-1" /> : null}
@@ -209,7 +213,8 @@ function Threads({
       {tutor.queued ? (
         <QueuedNote
           queued={tutor.queued}
-          elsewhere={tutor.queued.kind === "reply"}
+          elsewhere
+          failed={failure !== null}
           sending={tutor.sending}
           onSend={tutor.sendQueued}
           onCancel={tutor.cancelQueued}
@@ -217,6 +222,7 @@ function Threads({
       ) : null}
       <Composer
         placeholder="Ask about the book, or paste an image…"
+        draftKey={draftKey(tutor.bookId, LIST_DRAFT)}
         disabledReason={unavailable}
         sending={tutor.sending}
         waiting={tutor.queued !== null}
@@ -395,7 +401,7 @@ function ThreadView({
 }) {
   const scrollRef = useRef<HTMLDivElement>(null);
   const pinned = useRef(true);
-  const images = useImageDraft(bookId);
+  const images = useImageDraft(bookId, thread.id);
   const [viewing, setViewing] = useState<ImageAttachment | null>(null);
   /* Messages from this index on were sent while the thread was open, and rise in; the history it opened with
      stays still. A thread the reader has just started opens on its first question, which counts as sent. */
@@ -479,7 +485,7 @@ function ThreadView({
             ) : (
               <div key={index}>
                 <AnswerBoard value={answerChanges(thread.id, thread.messages, index)}>
-                  <Markdown text={shown(message.content)} />
+                  <Markdown text={shown(message.content)} partial={message.partial} />
                 </AnswerBoard>
                 <AnswerSources text={message.content} />
                 {message.partial ? <p className="mt-1.5 text-caption text-dim">Stopped before the answer finished.</p> : null}
@@ -530,6 +536,7 @@ function ThreadView({
         <QueuedNote
           queued={queued}
           elsewhere={queued.kind !== "reply" || queued.threadId !== thread.id}
+          failed={failure !== null}
           sending={sending}
           onSend={onSendQueued}
           onCancel={onCancelQueued}
@@ -537,6 +544,7 @@ function ThreadView({
       ) : null}
       <Composer
         placeholder="Ask a follow-up…"
+        draftKey={draftKey(bookId, thread.id)}
         disabledReason={unavailable}
         sending={sending}
         waiting={queued !== null}
@@ -624,11 +632,14 @@ function AskedAt({ thread, onJump }: { thread: GeneralThread; onJump(): void }) 
 function QueuedNote({
   queued,
   elsewhere,
+  failed,
   sending,
   onSend,
   onCancel,
 }: {
   queued: QueuedMessage;
+  /** The answer before it failed. Without that, the message only waits for its turn. */
+  failed: boolean;
   /** It belongs to a thread other than the one on screen, or starts a new one. */
   elsewhere: boolean;
   sending: boolean;
@@ -643,7 +654,7 @@ function QueuedNote({
   return (
     <div role="status" className="flex shrink-0 items-center gap-2 px-4 pb-1.5 text-caption text-dim">
       <span className="min-w-0 flex-1 truncate">
-        {sending ? "Queued, sends after this answer" : "Not sent, the answer before it failed"}
+        {sending ? "Queued, sends after this answer" : failed ? "Not sent, the answer before it failed" : "Waiting to send"}
         {elsewhere ? (queued.kind === "general" ? " (a new question)" : " (in another thread)") : ""}: <span className="text-fog">“{words}”</span>
       </span>
       {sending ? null : (

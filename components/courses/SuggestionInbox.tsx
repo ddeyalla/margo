@@ -24,6 +24,8 @@ function useDecision(id: string) {
     const message = await decideSuggestion(id, decision);
     if (message) {
       setBusy(null);
+      /* The row may be stale: another window may have decided it. Read the list again. */
+      router.refresh();
       return setError(message);
     }
     /* The row stays busy until the refreshed page drops it. */

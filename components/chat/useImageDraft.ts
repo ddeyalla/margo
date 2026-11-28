@@ -1,9 +1,10 @@
 "use client";
 
-import { useEffect, useRef, useState, type DragEvent } from "react";
+import { useRef, useState, useSyncExternalStore, type DragEvent } from "react";
 import { prepareImage, uploadImage } from "@/lib/client/images";
 import { MAX_IMAGES_PER_MESSAGE } from "@/lib/shared/attachments";
 import type { BookId, ImageAttachment } from "@/lib/shared/types";
+import { createKeyedStore, draftKey } from "./drafts";
 
 /** An image waiting in the composer. */
 export interface DraftImage {
@@ -13,23 +14,39 @@ export interface DraftImage {
   state: { status: "uploading" } | { status: "ready"; attachment: ImageAttachment } | { status: "failed"; error: string };
 }
 
-/** The images attached to the message being written. Each one is resized and uploaded as soon as it is added. */
-export function useImageDraft(bookId: BookId) {
-  const [images, setImages] = useState<DraftImage[]>([]);
+const imageDrafts = createKeyedStore<DraftImage[]>();
+const NONE: DraftImage[] = [];
+
+/** Drops the images of a place whose thread is gone, and frees their local copies. */
+export function dropImageDraft(bookId: BookId, place: string) {
+  const key = draftKey(bookId, place);
+  imageDrafts.get(key)?.forEach((image) => URL.revokeObjectURL(image.preview));
+  imageDrafts.set(key, undefined);
+}
+
+/**
+ * The images attached to the message being written in one place (`place`: the thread list, or one thread). Each one
+ * is resized and uploaded as soon as it is added. They live outside the component, so they stay when the reader
+ * opens another thread or tab; they are freed when the message is sent or the image is removed.
+ */
+export function useImageDraft(bookId: BookId, place: string) {
+  const key = draftKey(bookId, place);
+  const images = useSyncExternalStore(
+    imageDrafts.subscribe,
+    () => imageDrafts.get(key) ?? NONE,
+    () => NONE,
+  );
   const [notice, setNotice] = useState<string | null>(null);
-  /* Mirrors `images` so two adds in one tick still count each other, and so unmount can free the previews. */
-  const current = useRef<DraftImage[]>([]);
-
+  /* The store is read at each change, so two adds in one tick still count each other. */
+  const stored = () => imageDrafts.get(key) ?? NONE;
   const update = (change: (images: DraftImage[]) => DraftImage[]) => {
-    current.current = change(current.current);
-    setImages(current.current);
+    const next = change(stored());
+    imageDrafts.set(key, next.length ? next : undefined);
   };
-
-  useEffect(() => () => current.current.forEach((image) => URL.revokeObjectURL(image.preview)), []);
 
   const add = (files: File[]) => {
     const offered = files.filter((file) => file.type.startsWith("image/"));
-    const room = MAX_IMAGES_PER_MESSAGE - current.current.length;
+    const room = MAX_IMAGES_PER_MESSAGE - stored().length;
     const taken = offered.slice(0, Math.max(0, room));
     setNotice(
       offered.length > taken.length
@@ -39,9 +56,9 @@ export function useImageDraft(bookId: BookId) {
           : null,
     );
     for (const file of taken) {
-      const key = crypto.randomUUID();
-      update((list) => [...list, { key, preview: URL.createObjectURL(file), state: { status: "uploading" } }]);
-      const settle = (state: DraftImage["state"]) => update((list) => list.map((image) => (image.key === key ? { ...image, state } : image)));
+      const imageKey = crypto.randomUUID();
+      update((list) => [...list, { key: imageKey, preview: URL.createObjectURL(file), state: { status: "uploading" } }]);
+      const settle = (state: DraftImage["state"]) => update((list) => list.map((image) => (image.key === imageKey ? { ...image, state } : image)));
       prepareImage(file)
         .then((prepared) => uploadImage(bookId, prepared))
         .then(
@@ -51,15 +68,15 @@ export function useImageDraft(bookId: BookId) {
     }
   };
 
-  const remove = (key: string) => {
-    const removed = current.current.find((image) => image.key === key);
+  const remove = (imageKey: string) => {
+    const removed = stored().find((image) => image.key === imageKey);
     if (removed) URL.revokeObjectURL(removed.preview);
-    update((list) => list.filter((image) => image.key !== key));
+    update((list) => list.filter((image) => image.key !== imageKey));
     setNotice(null);
   };
 
   const clear = () => {
-    current.current.forEach((image) => URL.revokeObjectURL(image.preview));
+    stored().forEach((image) => URL.revokeObjectURL(image.preview));
     update(() => []);
     setNotice(null);
   };

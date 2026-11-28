@@ -52,7 +52,7 @@ export function Outcome({ turn, quote, onOverrule, onJump }: { turn: LearnerTurn
       ) : null}
       <Passage quote={quote} span={turn.gap?.span} onJump={onJump} />
       <div className="flex flex-wrap items-center gap-2">
-        <span className="text-label text-dim">{turn.override ? (turn.unsure ? "The grader wasn’t sure." : "The grader said otherwise.") : stands === "unsure" ? "Which was it?" : "Disagree?"}</span>
+        <span className="text-label text-dim">{turn.override ? (turn.unsure ? "The grader wasn’t sure." : turn.override === turn.verdict ? "The grader agreed." : "The grader said otherwise.") : stands === "unsure" ? "Which was it?" : "Disagree?"}</span>
         {OVERRULES.filter(({ value }) => turn.override !== null || turn.unsure || turn.verdict !== value).map(({ value, label }) => (
           <Button key={value} aria-pressed={turn.override === value} variant={turn.override === value ? "primary" : "outline"} onClick={() => onOverrule(turn.override === value ? null : value)}>
             {label}

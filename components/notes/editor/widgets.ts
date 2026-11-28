@@ -19,6 +19,7 @@ export class CheckboxWidget extends WidgetType {
     box.checked = this.checked;
     box.setAttribute("aria-label", this.checked ? "Done" : "To do");
     box.addEventListener("mousedown", (event) => {
+      if (event.button !== 0) return;
       event.preventDefault();
       const line = view.state.doc.lineAt(view.posAtDOM(box));
       const at = line.text.search(/\[[ xX]\]/);

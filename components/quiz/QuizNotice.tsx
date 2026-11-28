@@ -30,8 +30,9 @@ export function QuizNotice({ quizzes, onTake }: { quizzes: QuizzesApi; onTake(ch
           <ListChecks aria-hidden className="size-3.5 shrink-0 text-dim" />
           <p className="line-clamp-2 min-w-0 leading-snug">
             Finished “{finished}”.{" "}
-            {ready ? "Its quiz is ready." : writing ? "Its quiz is being written." : failed ? "Its quiz couldn’t be written." : "It has a quiz."}
+            {ready ? "Its quiz is ready." : writing ? "Its quiz is being written." : failed ? "Its quiz couldn’t be written." : "No quiz yet."}
           </p>
+          {quizzes.error ? <span role="alert" className="text-danger">{quizzes.error}</span> : null}
           {writing && !ready ? <Spinner /> : null}
           {ready || !writing ? (
             <button type="button" className={action} onClick={() => (ready ? onTake(finished) : void quizzes.write(finished))}>
@@ -81,6 +82,7 @@ export function QuizNotice({ quizzes, onTake }: { quizzes: QuizzesApi; onTake(ch
         <p className="line-clamp-2 min-w-0 leading-snug">
           A {retest.items.length}-question retest of what you missed in “{retest.chapter}” is ready.
         </p>
+        {quizzes.error ? <span role="alert" className="text-danger">{quizzes.error}</span> : null}
         <button type="button" className={action} onClick={() => onTake(retest.chapter, retest)}>
           Retest
         </button>

@@ -73,6 +73,8 @@ function Recall({ question, onMark, onJump }: { question: QuizQuestion; onMark(a
   };
   usePlainKeys((event) => {
     if (revealed || (event.key !== " " && event.key !== "Enter")) return;
+    /* Enter or Space on a focused button or link is that control's own press. */
+    if (event.target instanceof Element && event.target.closest("button, a")) return;
     event.preventDefault();
     reveal();
   });
@@ -178,7 +180,16 @@ function Explain({
           {grading ? <Spinner /> : null}
           {grading ? "Checking…" : "Check"} {grading ? null : <Kbd>Enter</Kbd>}
         </Button>
-        <Button size="md" variant="ghost" disabled={grading} onClick={() => setUngraded("Not graded: this one is yours to mark.")}>
+        <Button
+          size="md"
+          variant="ghost"
+          onClick={() => {
+            /* A grader that hangs must not block the reader: stop it and let the reader mark. */
+            request.current?.abort();
+            setGrading(false);
+            setUngraded("Not graded: this one is yours to mark.");
+          }}
+        >
           Just show me
         </Button>
       </div>
@@ -191,11 +202,14 @@ function Result({
   sitting,
   gated,
   retest,
+  saved,
   onRetake,
   onClose,
   onJump,
 }: {
   sitting: Sitting;
+  /** Whether the result is still being saved, or could not be saved. Null once it is saved. */
+  saved: "saving" | "failed" | null;
   /** A Course reads the chapter, so the mark decides whether the next one opens. */
   gated: boolean;
   retest: boolean;
@@ -209,12 +223,12 @@ function Result({
   const need = passMark(answers.length);
   const passed = right >= need;
   const missed = answers.filter((a) => !a.correct).flatMap((a) => questionOf(a.questionId) ?? []);
-  const comesBack = missed.length && !retest ? " What you missed comes back as a short retest tomorrow." : "";
+  const comesBack = missed.length && !retest ? " What you missed comes back as a short retest on a later day." : "";
   return (
     <div className="flex w-full max-w-[560px] flex-col gap-5">
       <div className="flex flex-col gap-1">
         <p className="text-headline font-medium text-paper">
-          {retest || !gated ? `${right} of ${answers.length} right.` : passed ? "Passed. The chapter is done." : "Not passed yet."}
+          {retest || !gated ? `${right} of ${answers.length} right.` : passed ? (saved ? "Passed, once the result is saved." : "Passed. The chapter is done.") : "Not passed yet."}
         </p>
         <p className="text-label text-dim tabular-nums">
           {retest
@@ -277,20 +291,33 @@ function Taking({
   const [sitting, setSitting] = useState(() => startSitting(items));
   const [saved, setSaved] = useState<"saving" | "failed" | null>(null);
 
+  /** Saves the finished test. The answers stay on the screen when it fails, so the reader can send them again. */
+  const save = async (done: Sitting) => {
+    setSaved("saving");
+    const kept = await quizzes.submit({ chapter, kind: retestOf ? "retest" : "test", answers: done.answers, ...(retestOf ? { retestOf } : {}) });
+    setSaved(kept ? null : "failed");
+  };
+
   const mark = async (answer: QuizAnswer) => {
     const next = answerSitting(sitting, answer);
     setSitting(next);
-    if (!sittingDone(next)) return;
-    setSaved("saving");
-    const kept = await quizzes.submit({ chapter, kind: retestOf ? "retest" : "test", answers: next.answers, ...(retestOf ? { retestOf } : {}) });
-    setSaved(kept ? null : "failed");
+    if (sittingDone(next)) await save(next);
   };
 
   if (sittingDone(sitting)) {
     return (
       <div className="flex w-full max-w-[560px] flex-col gap-3">
-        {saved === "saving" ? <Spinner /> : saved === "failed" ? <p role="alert" className="text-label text-danger">This result wasn’t saved. {quizzes.error}</p> : null}
-        <Result sitting={sitting} gated={quizzes.gated(chapter)} retest={!!retestOf} onRetake={onRetake} onClose={onClose} onJump={onJump} />
+        {saved === "saving" ? (
+          <Spinner />
+        ) : saved === "failed" ? (
+          <div role="alert" className="flex flex-wrap items-center gap-2 text-label text-danger">
+            <span>This result wasn’t saved. {quizzes.error}</span>
+            <Button size="sm" variant="outline" onClick={() => void save(sitting)}>
+              Try saving again
+            </Button>
+          </div>
+        ) : null}
+        <Result sitting={sitting} gated={quizzes.gated(chapter)} retest={!!retestOf} saved={saved} onRetake={onRetake} onClose={onClose} onJump={onJump} />
       </div>
     );
   }

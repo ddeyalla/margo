@@ -5,7 +5,14 @@ import type { BookId, ChatMessage } from "@/lib/shared/types";
 let loading: Promise<Mermaid> | null = null;
 
 /** Mermaid, loaded the first time a diagram needs it. It is large, so a reply with no diagram never pays for it. */
-const load = () => (loading ??= import("mermaid").then(({ default: mermaid }) => mermaid));
+const load = () =>
+  (loading ??= import("mermaid")
+    .then(({ default: mermaid }) => mermaid)
+    .catch((error: unknown) => {
+      /* A failed load is tried again next time. */
+      loading = null;
+      throw error;
+    }));
 
 const token = (name: string) => getComputedStyle(document.documentElement).getPropertyValue(`--color-${name}`).trim();
 
@@ -44,7 +51,13 @@ const configure = (mermaid: Mermaid) =>
 
 /** Why the source doesn't parse, or null when it does. */
 export const diagramError = async (source: string): Promise<string | null> => {
-  const mermaid = await load();
+  let mermaid: Mermaid;
+  try {
+    mermaid = await load();
+  } catch {
+    /* Mermaid did not load, so the source cannot be checked. Do not reject into a caller that does not wait. */
+    return null;
+  }
   configure(mermaid);
   try {
     await mermaid.parse(source);
@@ -56,15 +69,19 @@ export const diagramError = async (source: string): Promise<string | null> => {
 
 /* Drawn diagrams by theme and source, so an answer that finishes streaming, or a thread opened again, shows its diagrams
    at once instead of as code while they redraw. */
-const drawn = new Map<string, string>();
+const drawn = new Map<string, { id: string; svg: string }>();
 const MAX_DRAWN = 100;
 
-/** A diagram drawn before in this theme, or undefined. */
-export const drawnDiagram = (source: string) => drawn.get(`${document.documentElement.dataset.theme}\n${source}`);
+/** A diagram drawn before in this theme, or undefined. Its element ids are made over for `id`, so two copies never share one. */
+export const drawnDiagram = (source: string, id?: string) => {
+  const entry = drawn.get(`${document.documentElement.dataset.theme}\n${source}`);
+  if (!entry) return undefined;
+  return id && id !== entry.id ? entry.svg.replaceAll(entry.id, id) : entry.svg;
+};
 
 /** The diagram as SVG markup. Throws when it doesn't parse. */
 export const renderDiagram = async (id: string, source: string): Promise<string> => {
-  const cached = drawnDiagram(source);
+  const cached = drawnDiagram(source, id);
   if (cached) return cached;
   const mermaid = await load();
   configure(mermaid);
@@ -72,7 +89,7 @@ export const renderDiagram = async (id: string, source: string): Promise<string>
   await mermaid.parse(source);
   const { svg } = await mermaid.render(id, source);
   if (drawn.size >= MAX_DRAWN) drawn.delete(drawn.keys().next().value!);
-  drawn.set(`${document.documentElement.dataset.theme}\n${source}`, svg);
+  drawn.set(`${document.documentElement.dataset.theme}\n${source}`, { id, svg });
   return svg;
 };
 

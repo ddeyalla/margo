@@ -13,7 +13,11 @@ let notesIndexValue: NotesIndex | null = null;
 const loadNotesIndex = () =>
   (notesIndex ??= fetchNotesIndex()
     .then((index) => (notesIndexValue = index))
-    .catch(() => null));
+    .catch(() => {
+      /* A failed read is tried again next time, such as when the notes folder is made later. */
+      notesIndex = null;
+      return null;
+    }));
 
 /** Writes or edits a note: the passage it belongs to above, the markdown body below. */
 export function NoteEditor({

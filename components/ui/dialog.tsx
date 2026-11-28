@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef, type ComponentProps, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ComponentProps, type ReactNode } from "react";
 import { X } from "lucide-react";
 import clsx from "clsx";
 import { isTextEntry } from "@/lib/client/keys";
@@ -16,6 +16,13 @@ export function ModalDialog({
   ...props
 }: Omit<ComponentProps<"dialog">, "ref" | "open" | "onClose" | "onClick"> & { onClose(): void; lightDismiss?: boolean }) {
   const ref = useRef<HTMLDialogElement>(null);
+  /* What had focus before the dialog mounted, read before a field inside it can take focus. */
+  const [opener] = useState(() => (typeof document !== "undefined" && document.activeElement instanceof HTMLElement ? document.activeElement : null));
+
+  /* Set when a press began on the backdrop, so a drag that ends there from inside the dialog does not close it. */
+  const pressOnBackdrop = useRef(false);
+  /* Set while an IME composes text: its Escape ends the composition and does not close the dialog. */
+  const composing = useRef(false);
 
   /* No close() on cleanup: its close event would call onClose after a remount. Unmounting takes the dialog off the top layer anyway. */
   useEffect(() => {
@@ -27,16 +34,42 @@ export function ModalDialog({
     dialog.showModal();
     if (held instanceof HTMLElement) held.focus();
     else if (dialog.hasAttribute("tabindex")) dialog.focus();
+    return () => {
+      /* An unmounted dialog gives no focus back. Wait one task: a remount in development keeps the dialog in the page. */
+      queueMicrotask(() => {
+        if (dialog.isConnected || !opener?.isConnected) return;
+        const now = document.activeElement;
+        if (!now || now === document.body) opener.focus({ preventScroll: true });
+      });
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- once, on mount; the opener never changes
   }, []);
 
   return (
     <dialog
       ref={ref}
-      onClose={onClose}
-      onClick={(event) => {
-        if (lightDismiss && event.target === event.currentTarget) onClose();
-      }}
       {...props}
+      onClose={onClose}
+      onCancel={(event) => {
+        if (composing.current) event.preventDefault();
+        else props.onCancel?.(event);
+      }}
+      onKeyDownCapture={(event) => {
+        composing.current = event.nativeEvent.isComposing || event.keyCode === 229;
+        props.onKeyDownCapture?.(event);
+      }}
+      onKeyUpCapture={(event) => {
+        composing.current = false;
+        props.onKeyUpCapture?.(event);
+      }}
+      onPointerDown={(event) => {
+        pressOnBackdrop.current = event.target === event.currentTarget;
+        props.onPointerDown?.(event);
+      }}
+      onClick={(event) => {
+        if (lightDismiss && event.target === event.currentTarget && pressOnBackdrop.current) onClose();
+        pressOnBackdrop.current = false;
+      }}
     />
   );
 }
@@ -54,6 +87,7 @@ export function BookModal({
   veiled = false,
   lightDismiss = true,
   typingKeepsEscape = false,
+  onEscape,
   onClose,
   children,
 }: {
@@ -65,6 +99,8 @@ export function BookModal({
   lightDismiss?: boolean;
   /** Escape pressed in a text field is left to the field. */
   typingKeepsEscape?: boolean;
+  /** Takes over Escape: the browser does not close the dialog, and this runs instead. For a close that can fail, such as a save. */
+  onEscape?(): void;
   onClose(): void;
   children: ReactNode;
 }) {
@@ -75,7 +111,14 @@ export function BookModal({
       lightDismiss={lightDismiss}
       onClose={onClose}
       onCancel={(event) => {
-        if (typingKeepsEscape && isTextEntry(document.activeElement)) event.preventDefault();
+        const now = document.activeElement;
+        /* A range input, such as the confidence rail, is not a text field: Escape still closes. */
+        const range = now instanceof HTMLInputElement && now.type === "range";
+        if (typingKeepsEscape && isTextEntry(now) && !range) event.preventDefault();
+        else if (onEscape) {
+          event.preventDefault();
+          onEscape();
+        }
       }}
       className={clsx(
         "mx-auto mt-[10vh] mb-auto flex max-h-[80vh] w-[min(680px,calc(100vw-32px))] flex-col overflow-hidden rounded-xl bg-page p-0 text-paper shadow-dialog outline-none backdrop:bg-scrim",

@@ -105,6 +105,12 @@ export class ReadAlong {
     this.#word = null;
   }
 
+  /** The reader is going: close the read-along and release the audio device. */
+  dispose() {
+    this.close();
+    this.#narrator.dispose();
+  }
+
   /** The section's text changed under foliate's TTS, as bold starts does: its words are found again from the page. */
   forget() {
     this.interrupt();

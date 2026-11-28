@@ -14,7 +14,8 @@ import { SearchDialog } from "./SearchDialog";
  */
 export function useBookSearch(
   book: { id: BookId; format: BookFormat },
-  navigate: (move: (reader: ReaderHandle) => unknown) => void,
+  /** Gives false when the book is not ready to move yet. */
+  navigate: (move: (reader: ReaderHandle) => unknown) => boolean | void,
 ): { open(): void; placed(): void; dialog: ReactNode } {
   const router = useRouter();
   const [searching, setSearching] = useState(false);
@@ -28,7 +29,7 @@ export function useBookSearch(
     const anchor = arrival.current;
     if (!anchor) return;
     arrival.current = null;
-    navigate((reader) => reader.goTo(anchor));
+    if (navigate((reader) => reader.goTo(anchor)) === false) arrival.current = anchor;
   }, [navigate]);
 
   const dialog = searching ? (
@@ -37,8 +38,10 @@ export function useBookSearch(
       onClose={() => setSearching(false)}
       onPick={(picked, hit) => {
         setSearching(false);
-        if (picked.id === book.id) navigate((reader) => reader.goTo(hit.anchor));
-        else router.push(bookHref(picked.id, hit.anchor));
+        /* The book may not be ready yet. The jump waits for its first place, as for a result in another book. */
+        if (picked.id === book.id) {
+          if (navigate((reader) => reader.goTo(hit.anchor)) === false) arrival.current = hit.anchor;
+        } else router.push(bookHref(picked.id, hit.anchor));
       }}
     />
   ) : null;

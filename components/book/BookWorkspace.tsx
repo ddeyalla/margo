@@ -10,10 +10,8 @@ import { answerChanges, BoardLinkContext, useCreateBoardLink } from "@/component
 import { useBoards } from "@/components/board/useBoards";
 import type { NoteDraft } from "@/components/annotations/NotesTab";
 import { useAnnotations } from "@/components/annotations/useAnnotations";
-import { ReviewSheet } from "@/components/cards/ReviewSheet";
 import { useCards } from "@/components/cards/useCards";
 import { QuizNotice } from "@/components/quiz/QuizNotice";
-import { QuizSheet } from "@/components/quiz/QuizSheet";
 import { useQuizzes } from "@/components/quiz/useQuizzes";
 import { addQuote, createQuoteDraft } from "@/components/chat/Quotes";
 import { dictationBusy } from "@/components/chat/useDictation";
@@ -23,7 +21,6 @@ import { EpubReader } from "@/components/reader/EpubReader";
 import { PdfReader } from "@/components/reader/PdfReader";
 import { SelectionToolbar, type SelectionToolbarHandle } from "@/components/reader/SelectionToolbar";
 import { useBookSearch } from "@/components/search/useBookSearch";
-import { GoDeeperSheet } from "@/components/study/GoDeeperSheet";
 import { useStudy } from "@/components/study/useStudy";
 import type { OpenFailure } from "@/components/reader/errors";
 import type { ReaderHandle, ReaderMeta, ReaderProps, SelectionRect, TocEntry } from "@/components/reader/types";
@@ -46,6 +43,7 @@ import { GlanceCard, type GlanceAsk } from "./GlanceCard";
 import { ReadAloudBar } from "./ReadAloudBar";
 import { OpenFailed, PageTurn, SpotlightExit } from "./ReaderChrome";
 import { ReadingFooter } from "./ReadingFooter";
+import { GoDeeperSheet, prefetchPanels, QuizSheet, ReviewSheet } from "./lazyPanels";
 import { SidePanel } from "./SidePanel";
 import { TOC_WIDTH, TocDrawer, useTocDocked } from "./TocDrawer";
 import { useActivity } from "./useActivity";
@@ -156,13 +154,11 @@ export function BookWorkspace({
   const [quizRetest, setQuizRetest] = useState<Retest | null>(null);
   /* What Draw it back folded away, the book and the tutor panel, to open again after. */
   const beforeRecall = useRef({ panel: false, book: false });
-  useActivity(book.id, quizChapter ? "quiz" : reviewing ? "review" : "reading", spot);
+  useActivity(book.id, reviewing ? "review" : quizChapter ? "quiz" : "reading", spot);
   /* The highlight the reader clicked, with the menu that offers its note and removal. */
   const [menu, setMenu] = useState<{ id: string; rect: SelectionRect } | null>(null);
   const closeMenu = useCallback(() => setMenu(null), []);
   const [noteDraft, setNoteDraft] = useState<NoteDraft | null>(null);
-  /* The same book open in another window: show its changes when this one comes back, unless this one is mid-answer, mid-note, mid-dictation, holding words typed but not sent, or has a whiteboard open (its saves and checks change the revision too). */
-  useRefreshOnReturn(readRevision, flushPosition, () => tutor.sending || cards.jobs.length > 0 || noteDraft !== null || dictationBusy() || hasUnsentText() || boards.open !== null || study.shown);
   const [noteFocus, setNoteFocus] = useState<{ id: string; at: number } | null>(null);
   const { notice, dismiss: dismissNotice, placeMoved, navigate } = useOpeningNotice({
     initialState,
@@ -180,6 +176,8 @@ export function BookWorkspace({
   const noticeExit = useNoticeExit(notice, bare || reviewing);
   /* Read-along, null while its controls are closed. Its voice and speed are settings, remembered for every book. */
   const [readAloud, setReadAloud] = useState<{ playing: boolean } | null>(null);
+  /* The same book open in another window: show its changes when this one comes back, unless this one is mid-answer, mid-note, in a review, a quiz or a focus recap, reading aloud, mid-dictation, holding words typed but not sent, or has a whiteboard open (its saves and checks change the revision too). */
+  useRefreshOnReturn(readRevision, flushPosition, () => tutor.sending || cards.jobs.length > 0 || noteDraft !== null || dictationBusy() || hasUnsentText() || boards.open !== null || study.shown || reviewing || quizChapter !== null || focus.session.phase === "done" || readAloud !== null);
   /* The hover glance (a spike): the word Option is held over, until it is let go. */
   const [glance, setGlance] = useState<GlanceAsk | null>(null);
   const [glanceMode, setGlanceMode] = useState(false);
@@ -281,7 +279,7 @@ export function BookWorkspace({
 
   /* A card that misleads the reader goes back to the tutor with its passage; the request says which cue misled. */
   const remakeCards = useStableCallback((set: CardSet) =>
-    makeCards({ text: set.quote, before: "", after: "", anchor: set.anchor, chapterTitle: set.chapterTitle, rect: { top: 0, left: 0, width: 0, height: 0 } }),
+    makeCards({ text: set.quote, before: set.before ?? "", after: set.after ?? "", anchor: set.anchor, chapterTitle: set.chapterTitle, rect: { top: 0, left: 0, width: 0, height: 0 } }),
   );
 
   const openNote = useStableCallback((noteId: string) => {
@@ -317,7 +315,15 @@ export function BookWorkspace({
     },
     { code: "KeyF", shift: true, skipInText: true, run: toggleSpotlight },
     { code: "KeyS", shift: true, skipInText: true, run: toggleReadAloud },
-    { code: "KeyG", shift: true, skipInText: true, run: toggleGlanceMode },
+    {
+      code: "KeyG",
+      shift: true,
+      skipInText: true,
+      run: () => {
+        /* The glance reads an EPUB's page; a PDF or a book that failed to open has none. */
+        if (book.format === "epub" && !error) toggleGlanceMode();
+      },
+    },
     { code: "KeyK", shift: false, run: search.open },
   ];
   useShortcuts({
@@ -381,6 +387,10 @@ export function BookWorkspace({
   const boardPaneShown = boards.open !== null;
   /* Work waiting for a board to open is given up once another board, or none, is open instead. */
   const openBoardId = boards.open?.id ?? null;
+  /* The tabs and sheets load as separate chunks. Fetch them when the browser is idle, so the first open is instant. */
+  /* Only the tab that is open, and the sheets: the other tabs load when the reader points at them. Once, at the start. */
+  const startTab = useRef(tab);
+  useEffect(() => prefetchPanels(startTab.current), []);
   useEffect(() => boardLink.cancel(openBoardId), [boardLink, openBoardId]);
   const placeBoardPane = useEffectEvent((shown: boolean) => (shown ? panel.showBoard() : panel.hideBoard()));
   /* Again once the layout attaches: one saved with a board open has none in it now. */
@@ -608,7 +618,8 @@ export function BookWorkspace({
               )}
               {spotlight ? <SpotlightExit shortcut={SPOTLIGHT_SHORTCUT} onExit={toggleSpotlight} /> : null}
               {focus.session.phase === "running" ? <FocusClock remaining={focus.remaining} onEnd={focus.end} /> : null}
-              {focus.session.phase === "done" ? (
+              {/* The recap waits until no other modal is open. */}
+              {focus.session.phase === "done" && !reviewing && !quizChapter && !study.shown ? (
                 <FocusRecap
                   minutes={focus.session.minutes}
                   early={focus.session.early}
@@ -620,7 +631,7 @@ export function BookWorkspace({
               {noticeExit.shown && !bare && !reviewing ? (
                 <OpeningNotice
                   notice={noticeExit.shown}
-                  tutorReady={!!provider && !unavailable && !tutor.sending}
+                  tutorReady={!!provider && !unavailable && !tutor.sending && !tutor.queued}
                   onRecap={() => recap(noticeExit.shown?.resume, dismissNotice)}
                   onReview={startReview}
                   onClose={dismissNotice}
@@ -637,7 +648,7 @@ export function BookWorkspace({
                   }}
                 />
               ) : null}
-              {reviewing ? <ReviewSheet bookId={book.id} cards={cards} provider={provider && !unavailable ? provider : null} onClose={closeReview} onJump={jumpTo} /> : null}
+              {reviewing && providers !== null ? <ReviewSheet bookId={book.id} cards={cards} provider={provider && !unavailable ? provider : null} onClose={closeReview} onJump={jumpTo} /> : null}
               {!reviewing && !quizChapter && !study.shown && !spotlight && !noticeExit.shown ? (
                 <QuizNotice
                   quizzes={quizzes}

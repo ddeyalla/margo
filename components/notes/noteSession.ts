@@ -26,6 +26,8 @@ export interface NoteEvents {
 }
 
 export const SAVE_DELAY_MS = 800;
+/** After a failed save the next try waits twice as long each time, up to this limit. */
+export const RETRY_MAX_MS = 30_000;
 
 export class NoteSession {
   private base: { text: string; hash: string } | null;
@@ -33,6 +35,7 @@ export class NoteSession {
   private timer: ReturnType<typeof setTimeout> | null = null;
   private saving: Promise<void> | null = null;
   private closed = false;
+  private failures = 0;
 
   constructor(
     readonly path: string,
@@ -62,21 +65,32 @@ export class NoteSession {
     this.schedule();
   }
 
-  private schedule() {
+  private schedule(delay = SAVE_DELAY_MS) {
     if (this.timer) clearTimeout(this.timer);
     this.timer = setTimeout(() => {
       this.timer = null;
       void this.save();
-    }, SAVE_DELAY_MS);
+    }, delay);
   }
 
-  /** Saves now, and waits for any save already going. Call before leaving the note. */
-  async flush(): Promise<void> {
+  /** A save failed: the text stays here and unsaved, and the save is tried again later. */
+  private retryLater(error: unknown) {
+    this.failures += 1;
+    this.events.status("error", error instanceof Error ? error.message : String(error));
+    if (!this.closed) this.schedule(Math.min(SAVE_DELAY_MS * 2 ** this.failures, RETRY_MAX_MS));
+  }
+
+  /**
+   * Saves now, and waits for any save already going. Call before leaving the note.
+   * Returns false when text is still unsaved: the caller must not drop this session then.
+   */
+  async flush(): Promise<boolean> {
     if (this.timer) {
       clearTimeout(this.timer);
       this.timer = null;
     }
     await this.save();
+    return this.closed || !this.dirty;
   }
 
   /** Stops saving: the note was closed. Call flush first. */
@@ -103,19 +117,34 @@ export class NoteSession {
     try {
       result = await this.api.save(this.path, text, base.hash);
     } catch (error) {
-      this.events.status("error", error instanceof Error ? error.message : String(error));
+      this.retryLater(error);
       return;
     }
     if (result.state === "saved") {
+      this.failures = 0;
       this.base = { text, hash: result.hash };
       if (this.dirty) this.schedule();
       this.events.status(this.dirty ? "unsaved" : "saved");
       return;
     }
     /* Typed while the save was out: those words belong in the copy too, which is the reader's own file. */
-    if (this.text !== text) {
-      await this.api.save(result.copy, this.text, result.copyHash).catch(() => undefined);
+    let copied = text;
+    let copyHash = result.copyHash;
+    while (this.text !== copied) {
+      const typed = this.text;
+      try {
+        const saved = await this.api.save(result.copy, typed, copyHash);
+        if (saved.state !== "saved") throw new Error("The copy changed on disk and could not be updated.");
+        copied = typed;
+        copyHash = saved.hash;
+      } catch (error) {
+        /* Keep the editor's text and the old base: nothing is replaced, and the next try finds the conflict again. */
+        this.retryLater(error);
+        return;
+      }
     }
+    this.failures = 0;
+    /* No await from the check above to here, so the text still equals what the copy holds. */
     if (result.current) {
       this.base = result.current;
       this.text = result.current.text;

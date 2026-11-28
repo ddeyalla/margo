@@ -1,9 +1,6 @@
-import "katex/dist/katex.min.css";
 import type { Element } from "hast";
-import { createContext, memo, useContext, type ElementType, type JSX } from "react";
+import { createContext, memo, useContext, useEffect, useState, type ElementType, type JSX } from "react";
 import ReactMarkdown, { type Components, type ExtraProps, type Options } from "react-markdown";
-import rehypeHighlight from "rehype-highlight";
-import rehypeKatex from "rehype-katex";
 import remarkGfm from "remark-gfm";
 import remarkMath from "remark-math";
 import { citedNumber } from "@/lib/shared/quotes";
@@ -12,12 +9,24 @@ import { AnswerBoard, BoardChanges, BoardChangesWriting } from "./BoardChanges";
 import { Diagram } from "./Diagram";
 import { CitationLink } from "./Quotes";
 import { settledStarts } from "./settled";
+import { enhancers, needsEnhancers, type Enhancers } from "./markdownEnhancers";
 
 type Tag = keyof JSX.IntrinsicElements;
 
 /* Whether these blocks are the part of a streaming answer still being written. Marked in the DOM rather than by
    a different set of components, so a block keeps its node when it settles and doesn't fade in a second time. */
 const Live = createContext(false);
+
+/* The text of an answer that was stopped before it finished, or null. Its last fence may never have been closed. */
+const Stopped = createContext<string | null>(null);
+
+/** Whether the node reaches the end of a stopped answer whose last line is not a closing fence. */
+const unclosed = (node: Element | undefined, stopped: string | null) => {
+  if (stopped === null) return false;
+  const text = stopped.trimEnd();
+  const end = node?.position?.end.offset;
+  return end !== undefined && end >= text.length && !/\n[ \t]*(`{3,}|~{3,})[ \t]*$/.test(text);
+};
 
 /** A Markdown element rendered as `tag` with fixed classes. The syntax-tree `node` prop never reaches the DOM. */
 const styled = <T extends Tag>(tag: T, className: string, extra?: JSX.IntrinsicElements[T]) =>
@@ -37,7 +46,7 @@ const fenceSource = (node: Element | undefined, language: string): string | null
   const code = node?.children[0];
   if (code?.type !== "element" || code.tagName !== "code") return null;
   const classes = code.properties.className;
-  if (!Array.isArray(classes) || !classes.includes(`language-${language}`)) return null;
+  if (!Array.isArray(classes) || !classes.some((name) => typeof name === "string" && name.toLowerCase() === `language-${language}`)) return null;
   return code.children.map((child) => (child.type === "text" ? child.value : "")).join("").replace(/\n$/, "");
 };
 
@@ -45,6 +54,7 @@ const fenceSource = (node: Element | undefined, language: string): string | null
    code. The tutor's board changes are never shown as their JSON: they are a card, writing while they arrive. */
 function Pre(props: JSX.IntrinsicElements["pre"] & ExtraProps) {
   const live = useContext(Live);
+  const stopped = useContext(Stopped);
   const changes = useContext(AnswerBoard);
   if (fenceSource(props.node, BOARD_FENCE) !== null) {
     if (live) return <BoardChangesWriting />;
@@ -52,7 +62,8 @@ function Pre(props: JSX.IntrinsicElements["pre"] & ExtraProps) {
     const at = props.node?.position?.start.offset;
     return changes && at !== undefined && at !== changes.fenceAt ? null : <BoardChanges />;
   }
-  const source = live ? null : fenceSource(props.node, "mermaid");
+  /* A diagram whose fence never closed stays code, even when the source parses. */
+  const source = live || unclosed(props.node, stopped) ? null : fenceSource(props.node, "mermaid");
   return source === null ? <StyledPre {...props} /> : <Diagram source={source} codeClass={preClass} />;
 }
 
@@ -91,12 +102,23 @@ const components: Components = {
 /* Math only between double dollars, so prices in a reply ("$5 and $10") stay text. Code is highlighted only when its
    fence names a language; Mermaid is left for the diagram. */
 const remarkPlugins: Options["remarkPlugins"] = [remarkGfm, [remarkMath, { singleDollarTextMath: false }]];
-const rehypePlugins: Options["rehypePlugins"] = [rehypeKatex, [rehypeHighlight, { detect: false, plainText: ["mermaid", BOARD_FENCE] }]];
+const plainRehype: Options["rehypePlugins"] = [];
 
-/* The blocks alone, with no wrapper, so a streaming answer's two parts sit in one box and keep its spacing rules. */
+/* The blocks alone, with no wrapper, so a streaming answer's two parts sit in one box and keep its spacing rules.
+   Math and code colours load the first time a block needs them: the text shows plain first, then is upgraded. */
 const Blocks = memo(function Blocks({ text }: { text: string }) {
+  const needed = needsEnhancers(text);
+  const [loaded, setLoaded] = useState<Enhancers | null>(() => (needed ? enhancers.current() : null));
+  useEffect(() => {
+    if (!needed || loaded) return;
+    let current = true;
+    void enhancers.load().then((next) => current && next && setLoaded(next));
+    return () => {
+      current = false;
+    };
+  }, [needed, loaded]);
   return (
-    <ReactMarkdown remarkPlugins={remarkPlugins} rehypePlugins={rehypePlugins} components={components}>
+    <ReactMarkdown remarkPlugins={remarkPlugins} rehypePlugins={needed && loaded ? loaded.rehypePlugins : plainRehype} components={components}>
       {text}
     </ReactMarkdown>
   );
@@ -105,10 +127,12 @@ const Blocks = memo(function Blocks({ text }: { text: string }) {
 const boxClass = "min-w-0 break-words text-body text-paper";
 
 /** An assistant reply or a note: plain body text, no bubble. Memoised so a streaming answer doesn't re-parse earlier messages. */
-export const Markdown = memo(function Markdown({ text }: { text: string }) {
+export const Markdown = memo(function Markdown({ text, partial = false }: { text: string; partial?: boolean }) {
   return (
     <div className={boxClass}>
-      <Blocks text={text} />
+      <Stopped value={partial ? text : null}>
+        <Blocks text={text} />
+      </Stopped>
     </div>
   );
 });

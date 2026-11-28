@@ -3,9 +3,24 @@
 import { useCallback, useRef, useState } from "react";
 import { patchSettings } from "@/lib/client/api";
 import type { AppSettings } from "@/lib/shared/types";
+import { saved as trySave } from "./settingsNotice";
 
 /** The saved settings a book page starts from. */
-export type BookSettings = Pick<AppSettings, "provider" | "models" | "pdfPage" | "readingMode" | "epubPage" | "boldStarts" | "readingFont" | "chaptersOpen" | "panelTab" | "readAloudVoice" | "readAloudRate" | "dailyLoad">;
+export type BookSettings = Pick<
+  AppSettings,
+  | "provider"
+  | "models"
+  | "pdfPage"
+  | "readingMode"
+  | "epubPage"
+  | "boldStarts"
+  | "readingFont"
+  | "chaptersOpen"
+  | "panelTab"
+  | "readAloudVoice"
+  | "readAloudRate"
+  | "dailyLoad"
+>;
 
 /* The tutor is chosen and saved by useProviders. */
 export type ReaderSetting = Exclude<keyof BookSettings, "provider">;
@@ -20,6 +35,8 @@ export function useBookSettings(saved: BookSettings) {
   const [settings, setSettings] = useState(saved);
   /* Kept beside the state so `choose` can stay the same function from render to render. */
   const latest = useRef(saved);
+  /* What the server holds, so a refused save can show it again. */
+  const stored = useRef(saved);
 
   const showUnsaved: ChooseSetting = useCallback((key, value) => {
     latest.current = { ...latest.current, [key]: value };
@@ -30,7 +47,14 @@ export function useBookSettings(saved: BookSettings) {
     (key, value) => {
       if (latest.current[key] === value) return;
       showUnsaved(key, value);
-      void patchSettings({ [key]: value });
+      void trySave(() => patchSettings({ [key]: value }), "that setting").then((ok) => {
+        if (ok) {
+          stored.current = { ...stored.current, [key]: value };
+        } else if (latest.current[key] === value) {
+          /* Show what is really saved. A newer choice of the reader is left alone. */
+          showUnsaved(key, stored.current[key]);
+        }
+      });
     },
     [showUnsaved],
   );

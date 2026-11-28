@@ -17,6 +17,17 @@ export const BOARD_PANE_IDS: Record<BoardSide, string> = { left: "board-pane-lef
 /* Where each pane sits in the group, for reading sizes out of the layout. */
 const INDEX: Record<string, number> = { [BOARD_PANE_IDS.left]: 0, [BOOK_PANE_ID]: 1, [BOARD_PANE_IDS.right]: 2, [PANEL_ID]: 3 };
 
+/** The sizes with the room of each `strays` pane given to `to`. A pane that is `to` keeps its room. */
+export function handOver(sizes: number[], strays: number[], to: number): number[] {
+  const next = [...sizes];
+  for (const from of strays) {
+    if (from === to) continue;
+    next[to] += next[from];
+    next[from] = 0;
+  }
+  return next;
+}
+
 const SIDE_KEY = "margo.board-side";
 
 const savedSide = (): BoardSide => {
@@ -69,10 +80,6 @@ export function useTutorPanel() {
     else if (now < 35) layout.resize(id, "45%");
   };
 
-  /**
-   * Folds the tutor panel away. Its room goes to the book, or to the board when the book is folded: the pane next to
-   * it may be the board's empty slot, which can't take it, and the fold would otherwise be refused.
-   */
   /* The panel's share of the room before it was last folded, so it opens again at the width the reader chose. */
   const widthBeforeFold = useRef<number | null>(null);
   const expandPanel = () => {
@@ -80,6 +87,10 @@ export function useTutorPanel() {
     layout.expand(PANEL_ID);
     if (widthBeforeFold.current) layout.resize(PANEL_ID, `${widthBeforeFold.current}%`);
   };
+  /**
+   * Folds the tutor panel away. Its room goes to the book, or to the board when the book is folded: the pane next to
+   * it may be the board's empty slot, which can't take it, and the fold would otherwise be refused.
+   */
   const collapsePanel = () => {
     if (isOpen()) widthBeforeFold.current = Object.values(layout.getLayout())[INDEX[PANEL_ID]] ?? null;
     const emptySlots = (["left", "right"] as const).filter((side) => !boardShownAt(side)).map((side) => INDEX[BOARD_PANE_IDS[side]]);
@@ -87,13 +98,9 @@ export function useTutorPanel() {
     const sizes = [...Object.values(layout.getLayout())];
     const to = layout.isCollapsed(BOOK_PANE_ID) ? INDEX[BOARD_PANE_IDS[boardShownAt("left") ? "left" : "right"]] : INDEX[BOOK_PANE_ID];
     /* Refused: the fold is made by hand. Or made, with the room handed to the board's empty slot, which shows as a blank strip. */
-    const strays = [...(isOpen() ? [INDEX[PANEL_ID]] : []), ...emptySlots.filter((slot) => sizes[slot] > 0)];
+    const strays = [...(isOpen() ? [INDEX[PANEL_ID]] : []), ...emptySlots.filter((slot) => slot !== to && sizes[slot] > 0)];
     if (!strays.length) return;
-    for (const from of strays) {
-      sizes[to] += sizes[from];
-      sizes[from] = 0;
-    }
-    layout.setLayout(sizes);
+    layout.setLayout(handOver(sizes, strays, to));
   };
 
   return {

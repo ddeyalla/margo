@@ -441,7 +441,7 @@ export function EpubReader({
     });
     readAlongRef.current = readAlong;
     return () => {
-      readAlong.close();
+      readAlong.dispose();
       readAlongRef.current = null;
     };
   }, []);
@@ -659,8 +659,8 @@ export function EpubReader({
         clearTimeout(dwell);
         pointer = { x: e.clientX, y: e.clientY };
         const { clientX, clientY } = e;
-        if (e.altKey) dwell = setTimeout(() => glanceHere(clientX, clientY), 120);
-        else if (glanceModeNow()) dwell = setTimeout(() => glanceHere(clientX, clientY), 400);
+        if (e.altKey) dwell = setTimeout(() => !disposed && glanceHere(clientX, clientY), 120);
+        else if (glanceModeNow()) dwell = setTimeout(() => !disposed && glanceHere(clientX, clientY), 400);
       });
       doc.addEventListener("mouseleave", () => {
         clearTimeout(dwell);
@@ -810,7 +810,8 @@ export function EpubReader({
 
   return (
     <div className="relative size-full bg-page">
-      <div ref={hostRef} className="size-full" />
+      {/* Hidden, not removed, until the first page is laid out: foliate sets its columns and styles in steps, and the text would jump between them. */}
+      <div ref={hostRef} className={ready ? "size-full" : "invisible size-full"} />
       {atSectionEnd && !readAloud ? (
         <button
           type="button"

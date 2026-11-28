@@ -1,16 +1,17 @@
 "use client";
 
-import { createContext, useContext, useEffect, useId, useState } from "react";
+import { createContext, useContext, useEffect, useId, useRef, useState } from "react";
 import { Shapes } from "lucide-react";
 import { Button } from "@/components/ui";
 import { diagramTitle, relatedBoard } from "@/lib/shared/boards";
 import { OpenAsBoard, type DiagramBoards } from "@/components/board/WhiteboardSheet";
 import { useBoardLink, type OpenBoard } from "@/components/board/link";
 import { createStore, useStore } from "@/components/ui/store";
+import { useResolvedTheme } from "@/components/ui/theme";
 import { drawnDiagram, renderDiagram } from "./mermaid";
 
 /** Saves a diagram's source to the reader's notes, where the answer allows it. */
-export const SaveDiagram = createContext<((source: string) => void) | null>(null);
+export const SaveDiagram = createContext<((source: string) => void | Promise<boolean>) | null>(null);
 
 const corner = "press rounded-xs bg-panel-raised px-1.5 py-0.5 text-caption text-fog shadow-chip hover:text-paper";
 
@@ -23,21 +24,25 @@ export function Diagram({ source, codeClass }: { source: string; codeClass: stri
   const toBoard = useContext(OpenAsBoard);
   /* A diagram drawn before shows on the first frame; the server has no document, so it starts as code there. */
   const [drawn, setDrawn] = useState<Drawn | null>(() => {
-    const svg = typeof document === "undefined" ? undefined : drawnDiagram(source);
+    const svg = typeof document === "undefined" ? undefined : drawnDiagram(source, id);
     return svg ? { source, svg } : null;
   });
   const [saved, setSaved] = useState(false);
+  /* A theme switch draws the diagram again in the new colours. */
+  const theme = useResolvedTheme();
 
+  /* Mermaid needs a new id for each draw: two draws of one id, such as a theme switch during a draw, would clash. */
+  const runs = useRef(0);
   useEffect(() => {
     let current = true;
-    renderDiagram(id, source).then(
+    renderDiagram(`${id}-${++runs.current}`, source).then(
       (svg) => current && setDrawn({ source, svg }),
       () => current && setDrawn({ source, failed: true }),
     );
     return () => {
       current = false;
     };
-  }, [id, source]);
+  }, [id, source, theme]);
 
   const ready = drawn?.source === source ? drawn : null;
   if (!ready || "failed" in ready) {
@@ -52,7 +57,7 @@ export function Diagram({ source, codeClass }: { source: string; codeClass: stri
       {/* Mermaid's strict mode sanitizes the SVG it returns: labels are escaped and scripts and links removed. A wide
           diagram scrolls inside its box; the button stays put in the corner. */}
       <div className="overflow-x-auto px-3 py-3">
-        <div role="img" aria-label="Diagram" className="flex w-max min-w-full justify-center" dangerouslySetInnerHTML={{ __html: ready.svg }} />
+        <div role="img" aria-label={diagramTitle(source)} className="flex w-max min-w-full justify-center" dangerouslySetInnerHTML={{ __html: ready.svg }} />
       </div>
       {save ? (
         <div className="absolute right-1.5 top-1.5 opacity-0 transition-opacity duration-[var(--duration-fast)] focus-within:opacity-100 group-hover/diagram:opacity-100 has-[:disabled]:opacity-100">
@@ -60,8 +65,8 @@ export function Diagram({ source, codeClass }: { source: string; codeClass: stri
             type="button"
             disabled={saved}
             onClick={() => {
-              save(source);
-              setSaved(true);
+              /* Saved shows only when the save worked; a failed save leaves the button ready. */
+              void Promise.resolve(save(source)).then((ok) => ok !== false && setSaved(true));
             }}
             className={corner}
           >

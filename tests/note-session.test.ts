@@ -118,4 +118,56 @@ describe("an open note", () => {
     expect(events.log).toContain("gone");
     expect(await readdir(dir)).toEqual([]);
   });
+
+  it("reports an unsaved note when the save fails, keeps the text, and tries again later", async () => {
+    vi.useFakeTimers();
+    const session = await open("A.md", "one");
+    let down = true;
+    const real = api.save;
+    api = { ...api, save: (p, t, h) => (down ? Promise.reject(new Error("server down")) : real(p, t, h)) };
+    const failing = new NoteSession("A.md", (await openNote(dir, "A.md"))!, api, events);
+    failing.edit("one two");
+    expect(await failing.flush()).toBe(false);
+    expect(failing.dirty).toBe(true);
+    expect(events.log).toContain("status:error");
+    expect(await read("A.md")).toBe("one");
+    down = false;
+    const before = events.log.length;
+    await vi.advanceTimersByTimeAsync(SAVE_DELAY_MS * 2 + 10);
+    expect(events.log.slice(before)).toContain("status:saving");
+    vi.useRealTimers();
+    expect(await failing.flush()).toBe(true);
+    expect(await read("A.md")).toBe("one two");
+    expect(failing.dirty).toBe(false);
+    expect(await session.flush()).toBe(true);
+  });
+
+  it("keeps the editor text when the copy of words typed during a conflict cannot be saved", async () => {
+    vi.useFakeTimers();
+    const session = await open("A.md", "one");
+    const real = api.save;
+    let copies = 0;
+    api = {
+      ...api,
+      save: (p, t, h) => {
+        if (p.includes("(conflict") && ++copies === 1) return Promise.reject(new Error("disk full"));
+        return real(p, t, h);
+      },
+    };
+    const guarded = new NoteSession("A.md", (await openNote(dir, "A.md"))!, api, events);
+    guarded.edit("first words");
+    await writeFile(path.join(dir, "A.md"), "theirs");
+    const saving = guarded.flush();
+    guarded.edit("first words and more");
+    expect(await saving).toBe(false);
+    expect(events.log.some((e) => e.startsWith("replace:"))).toBe(false);
+    expect(guarded.dirty).toBe(true);
+    await vi.advanceTimersByTimeAsync(SAVE_DELAY_MS * 2 + 10);
+    vi.useRealTimers();
+    expect(await guarded.flush()).toBe(true);
+    const copies2 = (await readdir(dir)).filter((name) => name.includes("(conflict"));
+    const texts = await Promise.all(copies2.map(read));
+    expect(texts).toContain("first words and more");
+    void session;
+  });
 });

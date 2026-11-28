@@ -24,6 +24,15 @@ export function ReviewSheet({ bookId, cards, provider, onClose, onJump }: { book
   const head = queue[0];
   const comeBack = head ? null : nextLearningAt(cards.sets, now);
 
+  /* A sheet left open past the study-day change, or while the app slept, takes the new day's queue when it is seen again. */
+  useEffect(() => {
+    const wake = () => {
+      if (document.visibilityState === "visible") setNow(new Date());
+    };
+    document.addEventListener("visibilitychange", wake);
+    return () => document.removeEventListener("visibilitychange", wake);
+  }, []);
+
   /* A learning step comes due while the sheet is open: wake up for it. */
   useEffect(() => {
     if (!comeBack) return;
@@ -50,6 +59,8 @@ export function ReviewSheet({ bookId, cards, provider, onClose, onJump }: { book
       }
       closeLabel="Close review (Escape)"
       veiled={!!head}
+      /* The typed stance lives only in this sheet, so a stray click outside must not drop it. With no card left, nothing is typed. */
+      lightDismiss={!head}
       typingKeepsEscape
       onClose={onClose}
     >
@@ -72,7 +83,7 @@ export function ReviewSheet({ bookId, cards, provider, onClose, onJump }: { book
             <p className="text-label leading-relaxed text-dim">
               {comeBack
                 ? `A card you missed comes back in ${intervalLabel(now, comeBack)}. Keep this open or come back later.`
-                : "New cards and due reviews show up here, a few each day. Make cards from any passage you select."}
+                : "New cards and due reviews show up here, as many as your daily limit lets through. Make cards from any passage you select."}
             </p>
             <SignalSummary items={seen} />
             <Button onClick={onClose}>Close</Button>

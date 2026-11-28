@@ -39,7 +39,14 @@ export function useActivity(bookId: BookId, kind: ActivityKind, spot: PlaceStore
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({ bookId, kind: name, seconds }),
           keepalive: true,
-        }).catch(() => {});
+        })
+          .then((response) => {
+            if (!response.ok) throw new Error("not saved");
+          })
+          /* A report that failed is kept, so the next one carries its seconds. */
+          .catch(() => {
+            pending[name] = (pending[name] ?? 0) + seconds;
+          });
       }
     };
     const tick = setInterval(() => {

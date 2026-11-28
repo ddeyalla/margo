@@ -7,6 +7,7 @@ import { Markdown, StreamingMarkdown } from "@/components/chat/Markdown";
 import { useProviders } from "@/components/chat/useProviders";
 import { Button, IconButton, Spinner } from "@/components/ui";
 import { takeLines } from "@/lib/client/chat";
+import { useUnsentText } from "@/lib/client/unsent";
 import { withoutRoadmap, type Plan, type PlanStreamEvent } from "@/lib/shared/courses";
 import type { AppSettings, ProviderId } from "@/lib/shared/types";
 import { RoadmapCard } from "./RoadmapCard";
@@ -61,29 +62,51 @@ export function PlanChat({
      sending a message, starts it again. Growing text never fires a scroll event, so following holds while it streams. */
   const following = useRef(true);
   const busy = streaming !== null;
+  /* Set at once, before a render shows `busy`, so a second Enter in the same moment can't start a second turn. */
+  const sending = useRef(false);
+  const mounted = useRef(true);
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+    };
+  }, []);
+  useUnsentText(draft.trim() !== "");
 
   const send = async (text: string) => {
-    if (!provider || busy || !text.trim()) return;
+    if (!provider || busy || approving || sending.current || !text.trim()) return;
+    sending.current = true;
     setError(null);
     following.current = true;
     setStreaming("");
-    setDraft("");
+    /* The typed text goes once the server has the message (the first `plan` event); until then a failure gives it back. */
+    let kept = false;
     const controller = new AbortController();
     abort.current = controller;
     try {
       for await (const event of streamPlan({ planId: plan?.id ?? null, text: text.trim(), provider }, controller.signal)) {
         if (event.type === "plan" || event.type === "done") {
           setPlan(event.plan);
+          if (!kept) {
+            kept = true;
+            setDraft((current) => (current === text ? "" : current));
+          }
           /* The chat's address names it from its first message, so a reload comes back to it. */
           /* replaceState, not the router: a navigation would render the page again and cut the answer off. */
-          if (event.type === "plan" && new URL(location.href).searchParams.get("id") !== event.plan.id) window.history.replaceState(null, "", `/plan?id=${event.plan.id}`);
+          if (event.type === "plan" && mounted.current && new URL(location.href).searchParams.get("id") !== event.plan.id) window.history.replaceState(null, "", `/plan?id=${event.plan.id}`);
         } else if (event.type === "text") setStreaming((current) => (current ?? "") + event.delta);
         else if (event.type === "fixing") setFixing(true);
-        else setError(event.message);
+        else {
+          setError(event.message);
+          /* An error before any `plan` event means the message was not saved: give the text back. */
+          if (!kept) setDraft((current) => current || text);
+        }
       }
     } catch (failure) {
+      if (!kept && mounted.current) setDraft((current) => current || text);
       if (!controller.signal.aborted) setError(failure instanceof Error ? failure.message : "The tutor stopped unexpectedly.");
     } finally {
+      sending.current = false;
       setStreaming(null);
       setFixing(false);
       abort.current = null;
@@ -202,7 +225,7 @@ export function PlanChat({
           }}
           className="min-h-10 flex-1 resize-none bg-transparent px-2 py-1.5 text-callout text-paper outline-none placeholder:text-dim"
         />
-        <IconButton type="submit" label={unavailable ?? "Send"} disabled={!provider || busy || !draft.trim()}>
+        <IconButton type="submit" label={unavailable ?? "Send"} disabled={!provider || busy || approving || !draft.trim()}>
           <ArrowUp />
         </IconButton>
       </form>

@@ -78,8 +78,10 @@ function DailyLimit({ load, onChange }: { load: DailyLoad; onChange(load: DailyL
   const commit = (key: keyof DailyLoad) => {
     const text = typed[key];
     setTyped((current) => Object.fromEntries(Object.entries(current).filter(([name]) => name !== key)));
-    const value = Number(text);
-    if (text !== undefined && text !== "" && Number.isInteger(value) && value >= 0 && value <= MAX_DAILY_LOAD && value !== load[key]) onChange({ ...load, [key]: value });
+    if (text === undefined || text === "" || !Number.isFinite(Number(text))) return;
+    /* A number outside the range is brought to its edge, not dropped. */
+    const value = Math.min(MAX_DAILY_LOAD, Math.max(0, Math.round(Number(text))));
+    if (value !== load[key]) onChange({ ...load, [key]: value });
   };
   return (
     <div className="flex items-center gap-3 px-3 pb-2 text-caption text-dim">
@@ -148,6 +150,7 @@ export function CardsTab({
   if (!cards.sets.length) {
     return (
       <div className="flex min-h-0 flex-1 flex-col">
+        <DailyLimit load={cards.load} onChange={cards.setLoad} />
         {progress}
         <EmptyState icon={<BookOpenText />} title="No cards yet" body="Select a passage, then choose the card button. The tutor writes a few questions on it for you to review later." />
       </div>

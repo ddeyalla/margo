@@ -22,6 +22,7 @@ function useVoiceModel() {
   useEffect(() => {
     let alive = true;
     let timer: number | undefined;
+    let downloading = false;
     const read = async () => {
       try {
         const response = await fetch("/api/voice", { cache: "no-store" });
@@ -30,9 +31,13 @@ function useVoiceModel() {
         if (!alive) return;
         setModel(next);
         setError(null);
-        if (next.state === "downloading") timer = window.setTimeout(read, 700);
+        downloading = next.state === "downloading";
+        if (downloading) timer = window.setTimeout(read, 700);
       } catch (failure) {
-        if (alive) setError(failure instanceof Error ? failure.message : "Could not check the voice.");
+        if (!alive) return;
+        setError(failure instanceof Error ? failure.message : "Could not check the voice.");
+        /* A download in progress is still going: a failed check is tried again. */
+        if (downloading) timer = window.setTimeout(read, 2000);
       }
     };
     void read();

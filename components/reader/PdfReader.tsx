@@ -262,7 +262,10 @@ export function PdfReader({
     };
   }, []);
 
+  /* Counts each move made by hand or by a link. A passage still being placed gives way to a newer move. */
+  const moves = useRef(0);
   const goToAnchor = async (anchor: Anchor) => {
+    const ticket = ++moves.current;
     const scroller = scrollRef.current;
     const slot = anchor.kind === "pdf" ? engineRef.current.slots[anchor.page - 1] : null;
     if (!scroller || !slot || anchor.kind !== "pdf") return;
@@ -272,6 +275,7 @@ export function PdfReader({
     }
     /* A page far from the one shown hasn't drawn, so its text is read here to place the anchor within it. */
     const length = (await engineRef.current.textOf(anchor.page))?.length;
+    if (ticket !== moves.current) return;
     const within = length ? (anchor.start / length) * slot.el.offsetHeight : 0;
     scroller.scrollTo({ top: Math.max(0, slot.el.offsetTop + within - scroller.clientHeight / 3), behavior: "smooth" });
   };
@@ -292,6 +296,7 @@ export function PdfReader({
       return pageText === undefined || samePassage(pageText.slice(anchor.start, anchor.end), text);
     },
     async goToEntry(entry) {
+      moves.current += 1;
       const scroller = scrollRef.current;
       const slot = entry.target.kind === "pdf" ? engineRef.current.slots[entry.target.page - 1] : null;
       if (!scroller || !slot || entry.target.kind !== "pdf") return;
@@ -299,6 +304,7 @@ export function PdfReader({
         ? slot.sheet.offsetTop : Math.max(0, slot.el.offsetTop + entry.target.top * slot.el.offsetHeight - ENTRY_MARGIN);
     },
     turnPage(direction) {
+      moves.current += 1;
       const scroller = scrollRef.current;
       const { slots } = engineRef.current;
       if (!scroller || !slots.length) return;
@@ -307,6 +313,7 @@ export function PdfReader({
       if (next) scroller.scrollTo({ top: next.sheet.offsetTop, behavior: "instant" });
     },
     seek(fraction) {
+      moves.current += 1;
       const scroller = scrollRef.current;
       const { slots } = engineRef.current;
       if (!scroller || !slots.length) return;
@@ -518,10 +525,16 @@ export function PdfReader({
     engine.textOf = async (page) => {
       const known = texts.get(page);
       if (known !== undefined || !doc) return known ?? null;
+      let proxy: Awaited<ReturnType<typeof doc.getPage>> | null = null;
       try {
-        return pageText(await (await doc.getPage(page)).getTextContent());
+        proxy = await doc.getPage(page);
+        const text = pageText(await proxy.getTextContent());
+        texts.set(page, text);
+        return text;
       } catch {
         return null;
+      } finally {
+        proxy?.cleanup();
       }
     };
 

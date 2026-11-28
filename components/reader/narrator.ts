@@ -30,9 +30,10 @@ export const sentencesOf = (text: string): { start: number; end: number }[] => {
 };
 
 /** Speaks text on this machine (POST /api/voice/say) and decodes it for Web Audio. */
-export const fetchSpeech = async (context: BaseAudioContext, text: string, voice: VoiceId, speed: number): Promise<AudioBuffer> => {
+export const fetchSpeech = async (context: BaseAudioContext, text: string, voice: VoiceId, speed: number, signal?: AbortSignal): Promise<AudioBuffer> => {
   const response = await fetch("/api/voice/say", {
     method: "POST",
+    signal,
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ text, voice, speed }),
   });
@@ -52,7 +53,7 @@ export interface NarratorHooks {
   stopped(reason: "end" | "error"): void;
 }
 
-type Say = (context: BaseAudioContext, text: string, voice: VoiceId, speed: number) => Promise<AudioBuffer>;
+type Say = (context: BaseAudioContext, text: string, voice: VoiceId, speed: number, signal?: AbortSignal) => Promise<AudioBuffer>;
 
 /**
  * Speaks a book a block at a time in the Kokoro voice on this machine, a sentence at a time so the next
@@ -66,6 +67,8 @@ export class Narrator {
   #hooks: NarratorHooks;
   #say: Say;
   #generation = 0;
+  /** Stops the speech requests of the current play. */
+  #abort = new AbortController();
   #context: AudioContext | null = null;
   #source: AudioBufferSourceNode | null = null;
   #ticker: ReturnType<typeof setInterval> | null = null;
@@ -98,8 +101,18 @@ export class Narrator {
     this.#silence();
   }
 
+  /** The reader leaves: silence, stop the requests and release the audio device. */
+  dispose() {
+    this.#silence();
+    const context = this.#context;
+    this.#context = null;
+    void context?.close().catch(() => {});
+  }
+
   #silence() {
     this.#generation += 1;
+    this.#abort.abort();
+    this.#abort = new AbortController();
     clearInterval(this.#ticker ?? undefined);
     this.#ticker = null;
     const source = this.#source;
@@ -147,7 +160,8 @@ export class Narrator {
   async #sayBlock(tts: FoliateTTS, { text, marks }: ReturnType<typeof ssmlToText>, generation: number) {
     const context = this.#context!;
     const sentences = sentencesOf(text);
-    const make = (i: number) => this.#say(context, text.slice(sentences[i].start, sentences[i].end).trim(), this.voice, this.rate);
+    const { signal } = this.#abort;
+    const make = (i: number) => this.#say(context, text.slice(sentences[i].start, sentences[i].end).trim(), this.voice, this.rate, signal);
     /* The first word lights before the audio arrives, so the page shows where reading starts. */
     tts.setMark(marks[0].name);
     let next = make(0);
