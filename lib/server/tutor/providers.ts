@@ -37,3 +37,9 @@ export const probeProviders = (fresh = false): Promise<ProviderInfo[]> => {
   );
   return cache.value;
 };
+
+/* Start the probe when the server first loads this module, so the first request finds a result that is ready or in flight.
+   It does not run in tests or in the build. An instrumentation hook could start it earlier (needs another owner). */
+if (process.env.VITEST === undefined && process.env.NODE_ENV !== "test" && process.env.NEXT_PHASE !== "phase-production-build") {
+  void probeProviders();
+}

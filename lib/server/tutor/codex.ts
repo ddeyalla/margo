@@ -174,8 +174,9 @@ export const codex: Provider = {
   id: "codex",
   label: "Codex",
   async probe() {
-    void refreshServers();
     const [version, login] = await Promise.all([runQuiet("codex", ["--version"]), runQuiet("codex", ["login", "status"])]);
+    /* The MCP list is slow and no answer here needs it. It starts after the probe data is ready, so it never competes with the probe. */
+    if (version) setImmediate(() => void refreshServers());
     if (!version) return { status: "missing", detail: "Install the Codex CLI to use it here.", version: null };
     const label = version.stdout.trim().split(/\s/).at(-1) || null;
     /* `codex login status` reports on stderr. */
