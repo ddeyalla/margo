@@ -91,7 +91,7 @@ export const POST = withBook(async (found) => {
 
   if (body.op === "attempt") {
     const answers = parseAnswers(body.answers);
-    if (!answers) return badRequest("Expected answers: [{ questionId, correct, confidence?, thinking?, turn?, again? }].");
+    if (!answers || !answers.length) return badRequest("Expected answers: [{ questionId, correct, confidence?, thinking?, turn?, again? }].");
     const kind = body.kind === "retest" ? "retest" : "test";
     const retestOf = typeof body.retestOf === "string" ? body.retestOf.slice(0, 40) : undefined;
     let known = false;

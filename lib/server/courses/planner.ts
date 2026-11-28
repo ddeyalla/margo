@@ -1,6 +1,7 @@
 import type { LibraryEntry, PlanMessage } from "@/lib/shared/courses";
 import { tokenize } from "@/lib/shared/search";
 import type { BookId } from "@/lib/shared/types";
+import { ConfigError } from "../config";
 import { readLibrary } from "../library";
 import { bookText, searchLibrary } from "../search/index";
 import { readBookState } from "../store";
@@ -43,15 +44,17 @@ Only one roadmap block per answer, and none until you know their level, goal and
 const WITH_CHAPTERS = 12;
 const MAX_CHAPTERS = 60;
 
-/**
- * Every library book the planner may use, with chapter lists for the books whose text has been read. Books not
- * read yet are queued for the search builder, so a later turn has their chapters.
- */
-export const libraryEntries = async (): Promise<LibraryEntry[]> => {
+/** The longest wait for the search builder before the plan goes on with the chapter lists it has. */
+const INDEX_WAIT_MS = 3_000;
+
+const readEntries = async (): Promise<LibraryEntry[]> => {
   const { books } = await readLibrary();
-  const entries = await Promise.all(
+  return Promise.all(
     books.map(async (book): Promise<LibraryEntry> => {
-      const [state, text] = await Promise.all([readBookState(book.id).catch(() => null), bookText(book.id, { extract: false }).catch(() => null)]);
+      const [state, text] = await Promise.all([
+        readBookState(book.id).catch(() => null),
+        bookText(book.id, { extract: false }).catch(() => null),
+      ]);
       return {
         id: book.id,
         title: state?.meta?.title || book.fileTitle,
@@ -60,23 +63,93 @@ export const libraryEntries = async (): Promise<LibraryEntry[]> => {
       };
     }),
   );
-  if (entries.some((entry) => entry.chapters === null)) void searchLibrary("").catch(() => undefined);
-  return entries;
 };
 
+/**
+ * Every library book the planner may use, with chapter lists for the books whose text has been read. It does
+ * not wait: books not read yet start to index in the background. With no books folder set, the library is empty.
+ */
+export const libraryEntries = async (): Promise<LibraryEntry[]> => {
+  try {
+    const entries = await readEntries();
+    if (entries.some((entry) => entry.chapters === null))
+      void searchLibrary("").catch(() => undefined);
+    return entries;
+  } catch (error) {
+    if (error instanceof ConfigError) return [];
+    throw error;
+  }
+};
+
+/**
+ * The same entries again, after the search builder had up to `waitMs` to read the books that had no chapters.
+ * Call it after the plan stream has opened, never before. A builder error leaves the entries as they were.
+ */
+export const libraryEntriesAfterIndex = async (
+  entries: LibraryEntry[],
+  waitMs: number = INDEX_WAIT_MS,
+): Promise<LibraryEntry[]> => {
+  if (!entries.some((entry) => entry.chapters === null)) return entries;
+  try {
+    const { building } = await searchLibrary("");
+    if (!building) return entries;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    await Promise.race([
+      building.catch(() => undefined),
+      new Promise((resolve) => (timer = setTimeout(resolve, waitMs))),
+    ]);
+    clearTimeout(timer);
+    return await readEntries();
+  } catch {
+    return entries;
+  }
+};
+
+const STOP_WORDS = new Set([
+  "the",
+  "of",
+  "to",
+  "a",
+  "an",
+  "and",
+  "in",
+  "on",
+  "for",
+  "with",
+  "is",
+  "are",
+  "how",
+  "what",
+  "i",
+  "my",
+  "me",
+  "want",
+  "learn",
+  "about",
+]);
+const words = (text: string) =>
+  tokenize(text).filter((word) => !STOP_WORDS.has(word));
+
 /** The books most about what the reader has said, by shared words in their titles and chapters. */
-const relevant = (entries: readonly LibraryEntry[], said: string): Set<BookId> => {
-  if (entries.length <= WITH_CHAPTERS) return new Set(entries.map((entry) => entry.id));
-  const words = new Set(tokenize(said));
+const relevant = (
+  entries: readonly LibraryEntry[],
+  said: string,
+): Set<BookId> => {
+  if (entries.length <= WITH_CHAPTERS)
+    return new Set(entries.map((entry) => entry.id));
+  const saidWords = new Set(words(said));
   const scored = entries.map((entry) => {
-    const title = tokenize(`${entry.title} ${entry.author ?? ""}`);
-    const chapters = tokenize((entry.chapters ?? []).join(" "));
-    const score = title.filter((w) => words.has(w)).length * 3 + new Set(chapters.filter((w) => words.has(w))).size;
-    return { id: entry.id, score };
+    const title = new Set(words(`${entry.title} ${entry.author ?? ""}`));
+    const chapters = words((entry.chapters ?? []).join(" "));
+    const score =
+      [...title].filter((w) => saidWords.has(w)).length * 3 +
+      new Set(chapters.filter((w) => saidWords.has(w))).size;
+    return { id: entry.id, score, hasChapters: !!entry.chapters?.length };
   });
+  /* Books that share words come first. Free slots go to books that have chapters, so a goal with no shared word still gets lists. */
   return new Set(
     scored
-      .filter((entry) => entry.score > 0)
+      .filter((entry) => entry.score > 0 || entry.hasChapters)
       .sort((a, b) => b.score - a.score)
       .slice(0, WITH_CHAPTERS)
       .map((entry) => entry.id),
@@ -84,8 +157,12 @@ const relevant = (entries: readonly LibraryEntry[], said: string): Set<BookId> =
 };
 
 /** The library as the planner sees it: every book by id, title and author, and chapters for the relevant ones. */
-export const libraryBlock = (entries: readonly LibraryEntry[], messages: readonly PlanMessage[]): string => {
-  if (!entries.length) return "The reader's library is empty. Every book you suggest is one they'll need to find.";
+export const libraryBlock = (
+  entries: readonly LibraryEntry[],
+  messages: readonly PlanMessage[],
+): string => {
+  if (!entries.length)
+    return "The reader's library is empty. Every book you suggest is one they'll need to find.";
   const said = messages
     .filter((message) => message.role === "user")
     .map((message) => message.content)
@@ -94,10 +171,11 @@ export const libraryBlock = (entries: readonly LibraryEntry[], messages: readonl
   const lines = entries.map((entry) => {
     const head = `- id ${entry.id}: ${entry.title}${entry.author ? `, by ${entry.author}` : ""}`;
     if (!detailed.has(entry.id) || !entry.chapters?.length) return head;
+    const more = entry.chapters.length - MAX_CHAPTERS;
     return `${head}\n  Chapters: ${entry.chapters
       .slice(0, MAX_CHAPTERS)
       .map((chapter) => JSON.stringify(chapter))
-      .join(", ")}`;
+      .join(", ")}${more > 0 ? ` (and ${more} more not shown)` : ""}`;
   });
   return `## The reader's library\n\n${lines.join("\n")}`;
 };

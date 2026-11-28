@@ -36,7 +36,8 @@ const typedCard = (card: Record<string, unknown>, question: string, answer: stri
   if (!ANSWER_TYPES.includes(type as never)) return `"type" is one of ${ANSWER_TYPES.map((name) => `"${name}"`).join(", ")}.`;
   if (type !== "choice") return { question, answer, ...(type === "free" ? { type: "free" as const } : {}) };
   const options = Array.isArray(card.choices) ? card.choices.map(field) : [];
-  const choices = [...new Set(options.filter((option): option is string => !!option))];
+  /* "Paris" and "paris" are one option, so they count as a repeat. */
+  const choices = [...new Map(options.filter((option): option is string => !!option).map((option) => [option.toLowerCase(), option] as const)).values()];
   if (choices.length !== options.length || choices.length < MIN_CHOICES || choices.length > MAX_CHOICES) return `A "choice" card needs ${MIN_CHOICES} to ${MAX_CHOICES} different, non-empty "choices".`;
   if (!choices.includes(answer)) return 'A "choice" card\'s "answer" must be one of its "choices", word for word.';
   return { question, answer, type: "choice", choices };

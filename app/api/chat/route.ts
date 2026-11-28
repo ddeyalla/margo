@@ -4,7 +4,7 @@ import { findBook } from "@/lib/server/library";
 import { readSettings } from "@/lib/server/settings";
 import { readBookState } from "@/lib/server/store";
 import { openTurn, parseTurnRequest } from "@/lib/server/turns";
-import { COMPACT_AT, foldPoint, sentTokens, writeSummary } from "@/lib/server/tutor/compact";
+import { COMPACT_AT, foldPoint, mayWriteSummary, sentTokens, writeSummary } from "@/lib/server/tutor/compact";
 import { buildTurn } from "@/lib/server/tutor/prompt";
 import { PROVIDERS, isProviderId, modelFor } from "@/lib/server/tutor/providers";
 import type { TutorTurn } from "@/lib/server/tutor/types";
@@ -69,54 +69,77 @@ export async function POST(request: Request) {
           /* The reader is gone; the answer is still saved below. */
         }
       };
-
-      send({ type: "thread", thread });
-
-      /* A thread grown past the limit sends a summary of its older turns in their place. */
-      const keepFrom = sentTokens(prompt) > COMPACT_AT ? foldPoint(thread) : null;
-      if (keepFrom !== null) {
-        send({ type: "compacting" });
-        const written = await writeSummary(PROVIDERS[providerId], label, thread, keepFrom, model, abort.signal);
-        if (written) {
-          const usage = [...(thread.compaction?.usage ?? []), ...(written.usage ? [written.usage] : [])];
-          /* A failed save goes ahead uncompacted: a throw here would skip the close below and leave the thread locked. */
-          try {
-            const compacted = await turn.compact({ summary: written.summary, keepFrom, createdAt: new Date().toISOString(), usage });
-            prompt = buildTurn(label, compacted, model, images);
-          } catch (error) {
-            console.error("Saving the thread's summary failed", error);
-          }
-        }
-      }
+      /* Sent even after a stop: the error line is the reader's only sign that the answer was not saved. */
+      const sendAlways = (event: ChatStreamEvent) => {
+        try {
+          controller.enqueue(encoder.encode(`${JSON.stringify(event)}\n`));
+        } catch {}
+      };
 
       let answer = "";
       let sessionId = thread.sessionId;
       let usage: TurnUsage | null = null;
       let failure: string | null = null;
+      let closed = false;
       try {
-        for await (const event of PROVIDERS[providerId].run(prompt, abort.signal)) {
-          if (event.type === "text") {
-            answer += event.delta;
-            send({ type: "text", delta: event.delta });
-          } else if (event.type === "session") {
-            sessionId = event.id;
-          } else if (event.type === "usage") {
-            usage = event.usage;
-          } else {
-            failure = event.message;
-          }
-        }
-      } catch (error) {
-        if (!abort.signal.aborted) failure = error instanceof Error ? error.message : "The tutor stopped unexpectedly.";
-      }
+        send({ type: "thread", thread });
 
-      const saved = await turn.close({ text: answer, sessionId, partial: abort.signal.aborted || failure !== null, usage });
-      if (failure) send({ type: "error", message: failure });
-      send({ type: "done", thread: saved });
-      try {
-        controller.close();
-      } catch {
-        /* Already closed by a cancel. */
+        /* A thread grown past the limit sends a summary of its older turns in their place. A failure here
+           never stops the answer: the turn goes ahead unsummarized. */
+        try {
+          const tokens = sentTokens(prompt);
+          const keepFrom = tokens > COMPACT_AT && mayWriteSummary(thread.id, tokens) ? foldPoint(thread) : null;
+          if (keepFrom !== null) {
+            send({ type: "compacting" });
+            const written = await writeSummary(PROVIDERS[providerId], label, thread, keepFrom, model, abort.signal, images, tokens);
+            const spent = [...(thread.compaction?.usage ?? []), ...(written.usage ? [written.usage] : [])];
+            if (written.summary) {
+              const compacted = await turn.compact({ summary: written.summary, keepFrom, createdAt: new Date().toISOString(), usage: spent });
+              prompt = buildTurn(label, compacted, model, images);
+            } else if (written.usage && thread.compaction) {
+              /* No new summary, but the tokens were billed: keep them with the summary the thread has. */
+              await turn.compact({ ...thread.compaction, usage: spent });
+            }
+          }
+        } catch (error) {
+          console.error("Summarizing the thread failed", error);
+        }
+
+        try {
+          for await (const event of PROVIDERS[providerId].run(prompt, abort.signal)) {
+            if (event.type === "text") {
+              answer += event.delta;
+              send({ type: "text", delta: event.delta });
+            } else if (event.type === "session") {
+              sessionId = event.id;
+            } else if (event.type === "usage") {
+              usage = event.usage;
+            } else {
+              failure = event.message;
+            }
+          }
+        } catch (error) {
+          if (!abort.signal.aborted) failure = error instanceof Error ? error.message : "The tutor stopped unexpectedly.";
+        }
+
+        closed = true;
+        try {
+          const saved = await turn.close({ text: answer, sessionId, partial: abort.signal.aborted || failure !== null, usage });
+          if (failure) send({ type: "error", message: failure });
+          send({ type: "done", thread: saved });
+        } catch (error) {
+          console.error("Saving the tutor's answer failed", error);
+          /* No done event: it would replace the thread on screen with one that lacks the answer. */
+          sendAlways({ type: "error", message: "The answer could not be saved. Send the message again." });
+        }
+      } finally {
+        /* Whatever threw above, the thread's lock is released. */
+        if (!closed) await turn.close({ text: answer, sessionId, partial: true, usage }).catch((error) => console.error("Closing the turn failed", error));
+        try {
+          controller.close();
+        } catch {
+          /* Already closed by a cancel. */
+        }
       }
     },
     cancel() {

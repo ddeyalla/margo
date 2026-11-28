@@ -1,5 +1,5 @@
 import { createHash, randomBytes } from "node:crypto";
-import { lstat, mkdir, open, readdir, readFile, realpath, rename, rm, writeFile } from "node:fs/promises";
+import { link, lstat, mkdir, open, readdir, readFile, realpath, rename, rm, stat, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { serialized } from "./store";
 
@@ -74,7 +74,11 @@ const MAX_FILES = 20_000;
 export const listFolderFiles = async (notesDir: string, extensions: readonly string[]): Promise<FolderFile[]> => {
   const found: FolderFile[] = [];
   const walk = async (dir: string, rel: string): Promise<void> => {
-    const entries = await readdir(dir, { withFileTypes: true }).catch(() => []);
+    const entries = await readdir(dir, { withFileTypes: true }).catch((error: NodeJS.ErrnoException) => {
+      /* A folder that is gone, or one the reader keeps locked, is skipped. Any other failure must not look like an empty vault. */
+      if (error.code === "ENOENT" || error.code === "ENOTDIR" || (rel && (error.code === "EACCES" || error.code === "EPERM"))) return [];
+      throw error;
+    });
     for (const entry of entries.sort((a, b) => a.name.localeCompare(b.name))) {
       if (found.length >= MAX_FILES || entry.name.startsWith(".")) continue;
       const file = path.join(/*turbopackIgnore: true*/ dir, entry.name);
@@ -90,24 +94,69 @@ export const listFolderFiles = async (notesDir: string, extensions: readonly str
   return found;
 };
 
-/** Writes `content` to a new file named `name` in `dir`, or "name 1", "name 2"… when taken. Never replaces a file. Returns the file used. */
-export const createUnique = async (dir: string, name: string, ext: string, content: string | Uint8Array): Promise<string> => {
-  await mkdir(dir, { recursive: true });
-  for (let n = 0; n < 1000; n++) {
-    const file = path.join(/*turbopackIgnore: true*/ dir, `${name}${n ? ` ${n}` : ""}${ext}`);
+/**
+ * Creates `file` with all of `content`, or not at all. The text goes to a temporary file first and is linked into
+ * place, which fails if the name is taken, so a failed write never leaves a part-written note that holds the name.
+ * Returns false when the name is taken.
+ */
+const createWhole = async (file: string, content: string | Uint8Array): Promise<boolean> => {
+  /* The name starts with a dot, so Obsidian and sync tools ignore it. It stays in the same folder, so link() works. */
+  const temp = path.join(/*turbopackIgnore: true*/ path.dirname(file), `.${path.basename(file)}.${process.pid}.${randomBytes(6).toString("hex")}.margo-tmp`);
+  try {
+    await writeFile(temp, content, { flag: "wx" });
+    await link(temp, file);
+    return true;
+  } catch (error) {
+    const code = (error as NodeJS.ErrnoException).code;
+    if (code === "EEXIST") return false;
+    /* A disk that can not make hard links: create the file in place, and remove it again if the write fails. */
+    if (code !== "ENOTSUP" && code !== "EPERM" && code !== "EXDEV" && code !== "ENOSYS") throw error;
     let handle;
     try {
       handle = await open(file, "wx");
-    } catch (error) {
-      if ((error as NodeJS.ErrnoException).code === "EEXIST") continue;
-      throw error;
+    } catch (inner) {
+      if ((inner as NodeJS.ErrnoException).code === "EEXIST") return false;
+      throw inner;
     }
     try {
       await handle.writeFile(content);
-    } finally {
+    } catch (inner) {
       await handle.close();
+      handle = undefined;
+      await rm(file, { force: true });
+      throw inner;
+    } finally {
+      await handle?.close();
     }
-    return file;
+    return true;
+  } finally {
+    await rm(temp, { force: true });
+  }
+};
+
+const swept = new Set<string>();
+const STRAY_AGE_MS = 60 * 60 * 1000;
+
+/** Once for each folder and process: removes temp files that a crash left, when they are older than one hour. */
+const sweepStrays = async (dir: string): Promise<void> => {
+  if (swept.has(dir)) return;
+  swept.add(dir);
+  const names = await readdir(dir).catch(() => [] as string[]);
+  for (const name of names) {
+    if (!name.startsWith(".") || !name.endsWith(".margo-tmp")) continue;
+    const file = path.join(/*turbopackIgnore: true*/ dir, name);
+    const info = await stat(file).catch(() => null);
+    if (info && Date.now() - info.mtimeMs > STRAY_AGE_MS) await rm(file, { force: true });
+  }
+};
+
+/** Writes `content` to a new file named `name` in `dir`, or "name 1", "name 2"… when taken. Never replaces a file. Returns the file used. */
+export const createUnique = async (dir: string, name: string, ext: string, content: string | Uint8Array): Promise<string> => {
+  await mkdir(dir, { recursive: true });
+  await sweepStrays(dir);
+  for (let n = 0; n < 1000; n++) {
+    const file = path.join(/*turbopackIgnore: true*/ dir, `${name}${n ? ` ${n}` : ""}${ext}`);
+    if (await createWhole(file, content)) return file;
   }
   throw new Error(`Every name like "${name}" is taken.`);
 };
@@ -117,6 +166,19 @@ const pad = (n: number) => String(n).padStart(2, "0");
 /** "Note (conflict 2026-11-24 14.32)", the name the reader's version takes when the file changed under it. */
 export const conflictName = (base: string, at: Date): string =>
   `${base} (conflict ${at.getFullYear()}-${pad(at.getMonth() + 1)}-${pad(at.getDate())} ${pad(at.getHours())}.${pad(at.getMinutes())})`;
+
+/** A conflict copy beside `file` that already holds exactly `text`, or null. */
+const existingCopy = async (file: string, text: string): Promise<string | null> => {
+  const ext = path.extname(file);
+  const prefix = `${path.basename(file, ext)} (conflict `;
+  const names = await readdir(path.dirname(file)).catch(() => [] as string[]);
+  for (const name of names.sort()) {
+    if (!name.startsWith(prefix) || path.extname(name) !== ext) continue;
+    const copy = path.join(/*turbopackIgnore: true*/ path.dirname(file), name);
+    if ((await readVersioned(copy).catch(() => null))?.text === text) return copy;
+  }
+  return null;
+};
 
 export type SaveResult =
   | { state: "saved"; hash: string }
@@ -137,6 +199,9 @@ export const saveIfUnchanged = (
   serialized(file, async () => {
     const keepBoth = async (current: Versioned | null): Promise<SaveResult> => {
       const ext = path.extname(file);
+      /* The same text is already kept in a conflict copy of this file: a repeated save adds no more. */
+      const kept = await existingCopy(file, text);
+      if (kept) return { state: "conflict", copy: kept, copyHash: contentHash(text), current };
       const copy = await createUnique(path.dirname(file), conflictName(path.basename(file, ext), at), ext, text);
       return { state: "conflict", copy, copyHash: contentHash(text), current };
     };
@@ -149,7 +214,8 @@ export const saveIfUnchanged = (
      * first, and the file is read and hashed again just before the temporary one is renamed over it. Only an edit
      * landing between that last read and the rename, one system call, could still be replaced.
      */
-    const temp = `${file}.${process.pid}.${randomBytes(6).toString("hex")}.tmp`;
+    /* The name starts with a dot, so Obsidian and sync tools ignore it. It stays in the same folder, so link() works. */
+  const temp = path.join(/*turbopackIgnore: true*/ path.dirname(file), `.${path.basename(file)}.${process.pid}.${randomBytes(6).toString("hex")}.margo-tmp`);
     try {
       await writeFile(temp, text, { flag: "wx" });
       await beforeReplace?.();

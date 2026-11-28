@@ -177,6 +177,20 @@ export const foldedBoardNote = (board: BoardMention): string =>
 export const summaryNote = (summary: string) =>
   `Our conversation has gone on for a while. Here is a summary of it up to the messages that follow, written for you:\n<summary>\n${summary}\n</summary>`;
 
+/** About how many characters of quoted passages from folded turns are sent again each turn. */
+const MAX_FOLDED_QUOTE_CHARS = 24_000;
+
+const cappedQuotes = (quotes: string[]): string => {
+  let size = 0;
+  let from = quotes.length;
+  while (from > 0 && size + quotes[from - 1].length <= MAX_FOLDED_QUOTE_CHARS) {
+    from -= 1;
+    size += quotes[from].length;
+  }
+  const kept = quotes.slice(from).join("\n\n");
+  return from > 0 ? `(${from} earlier quoted ${from === 1 ? "passage is" : "passages are"} left out.)\n\n${kept}`.trim() : kept;
+};
+
 /**
  * The provider-facing conversation: the stored thread, with its first message
  * expanded into the full context and each message's images read from `images`,
@@ -195,7 +209,8 @@ export const buildTurn = (book: BookLabel, thread: Thread, model: string | null,
   const newestBoard = thread.messages.findLast((message) => message.board);
   const foldedBoard = newestBoard && folded.includes(newestBoard) ? newestBoard.board : undefined;
   const drawn = (message: ChatMessage) => (message.board ? boardNote(message.board, message === newestBoard) : "");
-  const foldedQuotes = folded.map(quoted).filter(Boolean).join("\n\n");
+  /* Compaction must keep the prompt small: the newest folded passages go whole up to a cap, and older ones are left out. */
+  const foldedQuotes = cappedQuotes(folded.map(quoted).filter(Boolean));
   const opening = () =>
     [
       contextMessage(book, thread),

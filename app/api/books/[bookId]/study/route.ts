@@ -46,6 +46,11 @@ export const POST = withBook(async ({ book, request }) => {
     if (error instanceof StudyError) return badRequest(error.message);
     if (error instanceof BookClosedError) throw error;
     if (request.signal.aborted) return new Response(null, { status: 499 });
+    /* A file system error is the server's, not the tutor's. */
+    if (typeof (error as NodeJS.ErrnoException)?.code === "string") {
+      console.error("The study turn could not be saved", error);
+      return Response.json({ error: "The study turn could not be saved." }, { status: 500 });
+    }
     return Response.json({ error: error instanceof Error ? error.message : "The tutor could not be reached." }, { status: 502 });
   }
 });

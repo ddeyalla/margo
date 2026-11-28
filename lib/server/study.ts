@@ -143,8 +143,21 @@ export const startStudy = async (
   }
   const asked: ChatMessage = { role: "assistant", content: thread.study.question, createdAt: new Date().toISOString() };
   const saved: StudyThread = { ...thread, messages: [...thread.messages, asked] };
-  await updateBookState(book.id, (state) => ({ ...state, threads: [...state.threads, saved] }), dataDir);
-  return saved;
+  /* The check and the save are one step, so a retried or doubled start picks up the turn the first one saved. */
+  let result: StudyThread = saved;
+  await updateBookState(
+    book.id,
+    (state) => {
+      const open = openStudy(state.threads, saved.quote);
+      if (open) {
+        result = open;
+        return state;
+      }
+      return { ...state, threads: [...state.threads, saved] };
+    },
+    dataDir,
+  );
+  return result;
 };
 
 /** Changes one study thread in the saved state and gives it back. Throws when the thread is gone. */

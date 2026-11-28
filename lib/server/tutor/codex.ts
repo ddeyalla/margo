@@ -22,15 +22,17 @@ export const CODEX_DEFAULT_MODEL = "gpt-6-luna";
  * `--` ends the files and keeps a message that starts with "-" from reading as
  * a flag.
  */
-export const codexArgs = (turn: TutorTurn, cwd: string, images: string[] = []): string[] => {
+export const codexArgs = (turn: TutorTurn, cwd: string, images: string[] = [], mcpServers: string[] = []): string[] => {
   const model = turn.model ?? CODEX_DEFAULT_MODEL;
   const { text } = cliInput(turn);
   const imageArgs = images.flatMap((file) => ["-i", file]);
+  /* The tutor is read-only. Margo's own MCP server, with its write tools, must not load in it. */
+  const mcpArgs = mcpServers.flatMap((name) => ["-c", `mcp_servers.${name}.enabled=false`]);
   if (turn.sessionId) {
-    return ["exec", "resume", "--json", "--skip-git-repo-check", "-c", 'sandbox_mode="read-only"', "-m", model, ...imageArgs, "--", turn.sessionId, text];
+    return ["exec", "resume", "--json", "--skip-git-repo-check", "-c", 'sandbox_mode="read-only"', ...mcpArgs, "-m", model, ...imageArgs, "--", turn.sessionId, text];
   }
   const prompt = `${turn.system}\n\n---\n\n${text}`;
-  return ["exec", "--json", "--skip-git-repo-check", "-s", "read-only", "-C", cwd, "-m", model, ...imageArgs, "--", prompt];
+  return ["exec", "--json", "--skip-git-repo-check", "-s", "read-only", "-C", cwd, ...mcpArgs, "-m", model, ...imageArgs, "--", prompt];
 };
 
 /** Writes a run's images into a folder of their own inside the scratch folder, never near the books. */
@@ -105,6 +107,44 @@ export const createCodexParser = (resumed: string | null = null) => {
 
 const LOST_SESSION = /no rollout found/i;
 
+/* The tutor is read-only, so Margo's own MCP server (it has write tools) must not load in it. Codex fails on
+   `-c mcp_servers.<name>.enabled=false` when that server is not registered, so the config is listed first.
+   Only the Margo names are turned off. The reader's other servers stay on. The list is kept for the life of the
+   process and refreshed in the background, so no turn waits for it after the first one. The output is never logged. */
+const MARGO_SERVERS = new Set(["margo", "rigg-learn"]);
+const REFRESH_MS = 60_000;
+let serverNames: string[] | null = null;
+let refreshedAt = 0;
+let refreshing: Promise<string[]> | null = null;
+
+const refreshServers = (): Promise<string[]> => {
+  refreshing ??= (async () => {
+    let names: string[] | null = null;
+    try {
+      const listed = await runQuiet("codex", ["mcp", "list", "--json"]);
+      if (listed?.code === 0) {
+        const parsed: unknown = JSON.parse(listed.stdout);
+        names = (Array.isArray(parsed) ? parsed : []).flatMap((entry) =>
+          isObject(entry) && typeof entry.name === "string" && MARGO_SERVERS.has(entry.name) ? [entry.name] : [],
+        );
+      }
+    } catch {}
+    /* A failed list keeps the last good answer. With none yet, the answer is "none registered". */
+    serverNames = names ?? serverNames ?? [];
+    refreshedAt = Date.now();
+    return serverNames;
+  })().finally(() => {
+    refreshing = null;
+  });
+  return refreshing;
+};
+
+const margoServers = async (): Promise<string[]> => {
+  if (!serverNames) return refreshServers();
+  if (Date.now() - refreshedAt > REFRESH_MS) void refreshServers();
+  return serverNames;
+};
+
 async function* run(turn: TutorTurn, signal: AbortSignal): AsyncGenerator<TutorEvent> {
   const cwd = await scratchDir("codex");
   let lostSession = false;
@@ -112,7 +152,7 @@ async function* run(turn: TutorTurn, signal: AbortSignal): AsyncGenerator<TutorE
   try {
     for await (const event of streamCli({
       command: "codex",
-      args: codexArgs(turn, cwd, images?.files),
+      args: codexArgs(turn, cwd, images?.files, await margoServers()),
       cwd,
       signal,
       parseLine: createCodexParser(turn.sessionId),
@@ -134,6 +174,7 @@ export const codex: Provider = {
   id: "codex",
   label: "Codex",
   async probe() {
+    void refreshServers();
     const [version, login] = await Promise.all([runQuiet("codex", ["--version"]), runQuiet("codex", ["login", "status"])]);
     if (!version) return { status: "missing", detail: "Install the Codex CLI to use it here.", version: null };
     const label = version.stdout.trim().split(/\s/).at(-1) || null;

@@ -1,6 +1,6 @@
 import { structured } from "../tutor/structured";
 import type { Provider } from "../tutor/types";
-import { inPassage, replyObject, textField } from "./reply";
+import { escapeClosing, inPassage, replyObject, textField } from "./reply";
 
 /** A written question with the answer stored for it and the text it was written from. */
 export interface CheckItem {
@@ -79,7 +79,7 @@ export const parseCompareReply = (text: string): { matches: boolean; supported: 
   return { matches: reply.matches, supported: reply.supported, reason };
 };
 
-const tagged = (name: string, text: string) => `<${name}>\n${text}\n</${name}>`;
+const tagged = (name: string, text: string) => `<${name}>\n${escapeClosing(text)}\n</${name}>`;
 
 /** What the first call sees: the passage and the question. The stored answer is deliberately not in it. */
 export const answerRequest = ({ question, passage }: Pick<CheckItem, "question" | "passage">): string =>

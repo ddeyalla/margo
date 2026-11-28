@@ -13,12 +13,14 @@ export async function POST(request: Request) {
   if (!planId) return Response.json({ error: "Expected { planId }." }, { status: 400 });
   let course: Course | null = null;
   let problem = "That planning chat is gone.";
+  let status = 404;
   await updateCourses((current) => {
     const plan = current.plans.find((p) => p.id === planId);
     if (!plan) return current;
     const roadmap = plan.messages.findLast((message) => message.role === "assistant" && message.roadmap)?.roadmap;
     if (!roadmap) {
       problem = "The chat has no roadmap to approve yet.";
+      status = 409;
       return current;
     }
     const now = new Date().toISOString();
@@ -30,5 +32,5 @@ export async function POST(request: Request) {
       plans: current.plans.map((p) => (p === plan ? { ...p, courseId: made.id } : p)),
     };
   });
-  return course ? Response.json({ course }) : Response.json({ error: problem }, { status: 409 });
+  return course ? Response.json({ course }) : Response.json({ error: problem }, { status });
 }

@@ -1,4 +1,5 @@
 import type { NextRequest } from "next/server";
+import { readCapped } from "@/lib/server/body";
 import { IMAGE_MAX_BYTES, readImage, saveImage } from "@/lib/server/notes";
 import { withNotes } from "@/lib/server/notes-route";
 
@@ -16,10 +17,10 @@ export const GET = (request: NextRequest) =>
 /** Saves the image in the body, pasted into the note at `from`, and answers with the link to insert. */
 export const POST = (request: NextRequest) =>
   withNotes(async (notesDir) => {
-    const length = Number(request.headers.get("content-length") ?? 0);
-    if (length > IMAGE_MAX_BYTES) return Response.json({ error: "Images up to 20 MB can be pasted." }, { status: 413 });
-    const bytes = new Uint8Array(await request.arrayBuffer());
-    if (!bytes.length || bytes.length > IMAGE_MAX_BYTES) return Response.json({ error: "Images up to 20 MB can be pasted." }, { status: 413 });
+    /* Reads at most the limit, even when the body has no Content-Length. */
+    const bytes = await readCapped(request, IMAGE_MAX_BYTES);
+    if (!bytes) return Response.json({ error: "Images up to 20 MB can be pasted." }, { status: 413 });
+    if (!bytes.length) return Response.json({ error: "Send the image as the request body." }, { status: 400 });
     const type = (request.headers.get("content-type") ?? "").split(";")[0].trim();
     return Response.json(await saveImage(notesDir, request.nextUrl.searchParams.get("from"), type, bytes), { status: 201 });
   });

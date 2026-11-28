@@ -1,11 +1,13 @@
 import Anthropic from "@anthropic-ai/sdk";
 import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
-import { mkdir, readFile, writeFile } from "node:fs/promises";
+import { createHash } from "node:crypto";
+import { mkdir, readFile } from "node:fs/promises";
 import path from "node:path";
 import { createInterface } from "node:readline";
 import { getConfig } from "./config";
 import { apiKey } from "./tutor/api";
 import { parseClaudeLine } from "./tutor/claude";
+import { serialized, writeFileAtomic } from "./store";
 import { childEnv, scratchDir } from "./tutor/process";
 
 /* The hover glance (a spike, see docs/plans/margo-rd-plan.md). With ANTHROPIC_API_KEY set, each glance is one
@@ -22,8 +24,10 @@ Each message gives the book, the sentence and the term. Answer each message on i
 
 /** The worker restarts after this many glances, so its conversation never grows long and slow. */
 export const TURNS_PER_WORKER = 20;
-/** And after this long unused, giving back its memory. */
-const IDLE_MS = 10 * 60_000;
+/** And after this long unused, giving back its memory (about 266 MB for one CLI worker). The next glance or warm-up starts a new one. */
+export const IDLE_MS = 10 * 60_000;
+/** A worker that was asked to stop gets this long to exit before it is killed. */
+const STOP_GRACE_MS = 3000;
 
 export const GLANCE_API_MODEL = "claude-haiku-5-5";
 
@@ -52,42 +56,106 @@ interface Worker {
   turns: number;
   current: Job | null;
   queue: Job[];
+  /** True once the warm-up message went to this worker. */
+  primed: boolean;
+}
+
+/** A book's answers. `writable` is false when the saved file could not be read: it stays as it is, and no save replaces it. */
+interface Cached {
+  book: Map<string, string>;
+  writable: boolean;
 }
 
 interface GlanceState {
   worker: Worker | null;
   idle: ReturnType<typeof setTimeout> | null;
-  /** Answers by book, then by lowercase term, loaded from disk on first use. */
-  cache: Map<string, Map<string, string>>;
+  /** Answers by book, then by cache key (see `cacheKey`), loaded from disk on first use. */
+  cache: Map<string, Promise<Cached>>;
 }
 
-const state: GlanceState = ((globalThis as { __margoGlance?: GlanceState }).__margoGlance ??= { worker: null, idle: null, cache: new Map() });
+const state: GlanceState = ((
+  globalThis as { __margoGlance?: GlanceState }
+).__margoGlance ??= { worker: null, idle: null, cache: new Map() });
 
-const cacheFile = (bookId: string) => path.join(/*turbopackIgnore: true*/ getConfig().dataDir, "glances", `${bookId}.json`);
+const cacheFile = (bookId: string) =>
+  path.join(
+    /*turbopackIgnore: true*/ getConfig().dataDir,
+    "glances",
+    `${bookId}.json`,
+  );
 
-const cacheOf = async (bookId: string) => {
-  let book = state.cache.get(bookId);
-  if (!book) {
-    book = new Map();
-    try {
-      for (const [term, text] of Object.entries(JSON.parse(await readFile(cacheFile(bookId), "utf8")) as Record<string, string>)) book.set(term, text);
-    } catch {
-      /* No answers saved yet. */
-    }
-    state.cache.set(bookId, book);
+const loadCache = async (bookId: string): Promise<Cached> => {
+  const book = new Map<string, string>();
+  try {
+    for (const [key, text] of Object.entries(
+      JSON.parse(await readFile(cacheFile(bookId), "utf8")) as Record<
+        string,
+        string
+      >,
+    ))
+      book.set(key, text);
+  } catch (error) {
+    /* No file yet: an empty cache, and the first save writes it. Any other error (EMFILE, a bad file) leaves the file alone. */
+    if ((error as NodeJS.ErrnoException)?.code !== "ENOENT")
+      return { book, writable: false };
   }
-  return book;
+  return { book, writable: true };
 };
 
-const remember = async (bookId: string, term: string, text: string) => {
-  const book = await cacheOf(bookId);
-  book.set(term.toLowerCase(), text);
-  await mkdir(path.dirname(cacheFile(bookId)), { recursive: true });
-  await writeFile(cacheFile(bookId), JSON.stringify(Object.fromEntries(book)));
+/** The book's answers. The promise is stored before the first await, so two first callers share one map. An unreadable file is read again on the next call. */
+const cacheOf = async (bookId: string) => {
+  let cached = state.cache.get(bookId);
+  if (!cached) {
+    cached = loadCache(bookId);
+    state.cache.set(bookId, cached);
+  }
+  const loaded = await cached;
+  if (!loaded.writable && state.cache.get(bookId) === cached)
+    state.cache.delete(bookId);
+  return loaded;
 };
 
-/** A saved answer for this word in this book, or null. */
-export const cachedGlance = async (bookId: string, term: string) => (await cacheOf(bookId)).get(term.toLowerCase()) ?? null;
+/**
+ * The key of one saved answer. The answer depends on the sentence ("bank" in a loan sentence is not "bank" in a
+ * river sentence), so the key holds the term and a short hash of the sentence. A key with no sentence is the
+ * older form: the term alone. Those answers stay in the file.
+ */
+const cacheKey = (term: string, sentence?: string) => {
+  const key = term.toLowerCase();
+  if (sentence === undefined) return key;
+  return `${key}\t${createHash("sha256").update(sentence.trim().replace(/\s+/g, " ")).digest("hex").slice(0, 12)}`;
+};
+
+const remember = async (ask: GlanceAsk, text: string) => {
+  const { book, writable } = await cacheOf(ask.bookId);
+  book.set(cacheKey(ask.term, ask.sentence), text);
+  if (!writable) return;
+  const file = cacheFile(ask.bookId);
+  await serialized(`glance:${ask.bookId}`, async () => {
+    await mkdir(path.dirname(file), { recursive: true });
+    await writeFileAtomic(file, JSON.stringify(Object.fromEntries(book)));
+  });
+};
+
+/**
+ * A saved answer for this word in this book, or null. An answer saved for this sentence comes first. Without one,
+ * an older answer saved for the term alone counts, so words glanced at before the sentence was part of the key
+ * stay saved.
+ */
+export const cachedGlance = async (
+  bookId: string,
+  term: string,
+  sentence?: string,
+) => {
+  const { book } = await cacheOf(bookId);
+  return (
+    (sentence === undefined
+      ? null
+      : (book.get(cacheKey(term, sentence)) ?? null)) ??
+    book.get(cacheKey(term)) ??
+    null
+  );
+};
 
 const notify = (job: Job) => {
   for (const listener of job.listeners) listener();
@@ -98,20 +166,26 @@ const finish = (worker: Worker, error: string | null) => {
   worker.current = null;
   if (job) {
     job.done = true;
-    job.error = error ?? (job.text.trim() ? null : "The glance came back empty.");
-    if (!job.error && !job.prime) void remember(job.ask.bookId, job.ask.term, job.text.trim()).catch(() => {});
+    job.error =
+      error ?? (job.text.trim() ? null : "The glance came back empty.");
+    if (!job.error && !job.prime)
+      void remember(job.ask, job.text.trim()).catch(() => {});
     notify(job);
   }
   next(worker);
 };
 
-const askText = ({ book, sentence, term }: GlanceAsk) => `Book: ${book}\nSentence: ${sentence}\nTerm: ${term}`;
+const askText = ({ book, sentence, term }: GlanceAsk) =>
+  `Book: ${book}\nSentence: ${sentence}\nTerm: ${term}`;
 
 const send = (worker: Worker, job: Job) => {
   worker.current = job;
-  worker.turns += 1;
+  if (!job.prime) worker.turns += 1;
   const content = [{ type: "text", text: askText(job.ask) }];
-  worker.child.stdin.write(`${JSON.stringify({ type: "user", message: { role: "user", content } })}\n`);
+  /* A dead child breaks the pipe. Its stdin error handler fails the job, so a failed write needs no handling here. */
+  worker.child.stdin.write(
+    `${JSON.stringify({ type: "user", message: { role: "user", content } })}\n`,
+  );
 };
 
 const next = (worker: Worker) => {
@@ -122,23 +196,74 @@ const next = (worker: Worker) => {
   }
   const job = worker.queue.shift();
   if (job) send(worker, job);
-  else scheduleStop();
+  else if (worker === state.worker) {
+    scheduleStop();
+    /* This worker is used up. Start the next one now, so the next glance does not wait for a cold start. */
+    if (worker.turns >= TURNS_PER_WORKER) void warmGlance().catch(() => {});
+  } else stopWorker(worker);
+};
+
+/** Ends a worker that has no job. The CLI exits when its input ends. A kill follows if it does not. */
+const stopWorker = (worker: Worker) => {
+  worker.child.stdin.end();
+  setTimeout(() => worker.child.kill(), STOP_GRACE_MS).unref?.();
+};
+
+/** True for the CLI's final line of a turn: a JSON object with type "result". */
+const isResultLine = (line: string) => {
+  if (!line.includes('"result"')) return false;
+  try {
+    return (JSON.parse(line) as { type?: unknown }).type === "result";
+  } catch {
+    return false;
+  }
 };
 
 const startWorker = async (): Promise<Worker> => {
   const child = spawn(
     "claude",
-    ["--print", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose", "--include-partial-messages", "--safe-mode", "--strict-mcp-config", "--system-prompt", GLANCE_SYSTEM, "--model", "haiku", "--tools", ""],
-    { cwd: await scratchDir("glance"), env: childEnv(), stdio: ["pipe", "pipe", "pipe"] },
+    [
+      "--print",
+      "--input-format",
+      "stream-json",
+      "--output-format",
+      "stream-json",
+      "--verbose",
+      "--include-partial-messages",
+      "--safe-mode",
+      "--strict-mcp-config",
+      "--system-prompt",
+      GLANCE_SYSTEM,
+      "--model",
+      "haiku",
+      "--tools",
+      "",
+    ],
+    {
+      cwd: await scratchDir("glance"),
+      env: childEnv(),
+      stdio: ["pipe", "pipe", "pipe"],
+    },
   );
-  const worker: Worker = { child, turns: 0, current: null, queue: [] };
+  const worker: Worker = {
+    child,
+    turns: 0,
+    current: null,
+    queue: [],
+    primed: false,
+  };
   let stderr = "";
-  child.stderr.on("data", (chunk: Buffer) => (stderr = (stderr + chunk.toString()).slice(-2000)));
+  child.stderr.on(
+    "data",
+    (chunk: Buffer) => (stderr = (stderr + chunk.toString()).slice(-2000)),
+  );
   createInterface({ input: child.stdout }).on("line", (line) => {
     const job = worker.current;
     if (!job) return;
-    if (line.includes('"type":"result"')) {
-      const failed = parseClaudeLine(line).find((event) => event.type === "error");
+    if (isResultLine(line)) {
+      const failed = parseClaudeLine(line).find(
+        (event) => event.type === "error",
+      );
       return finish(worker, failed?.type === "error" ? failed.message : null);
     }
     for (const event of parseClaudeLine(line)) {
@@ -162,21 +287,30 @@ const startWorker = async (): Promise<Worker> => {
   };
   child.on("exit", gone);
   child.on("error", gone);
+  /* A child that dies while a glance is written breaks the pipe. With no listener that error would stop the server. */
+  child.stdin.on("error", () => {
+    gone();
+    child.kill();
+  });
   return worker;
 };
+
+let starting: Promise<Worker> | null = null;
 
 const scheduleStop = () => {
   clearTimeout(state.idle ?? undefined);
   state.idle = setTimeout(() => {
     const worker = state.worker;
-    if (!worker || worker.current || worker.queue.length) return;
+    /* Never stop a worker that holds a job, or one that is being replaced. */
+    if (!worker) return;
+    /* A worker that holds a job, or is being replaced, is not stopped now. Look again later. */
+    if (worker.current || worker.queue.length || starting)
+      return scheduleStop();
     state.worker = null;
-    worker.child.stdin.end();
+    stopWorker(worker);
   }, IDLE_MS);
   state.idle.unref?.();
 };
-
-let starting: Promise<Worker> | null = null;
 
 /** The running worker, started if needed, and replaced once it has answered TURNS_PER_WORKER glances. */
 const worker = async () => {
@@ -199,9 +333,25 @@ const worker = async () => {
  */
 export const warmGlance = async () => {
   if (apiKey()) return;
+  clearTimeout(state.idle ?? undefined);
   const running = await worker();
-  if (running.turns === 0 && !running.current && !running.queue.length) {
-    running.queue.push({ ask: { bookId: "", book: "-", term: "ready", sentence: "Say ready." }, text: "", done: false, error: null, listeners: new Set(), started: Date.now(), firstText: null, prime: true });
+  if (
+    !running.primed &&
+    running.turns === 0 &&
+    !running.current &&
+    !running.queue.length
+  ) {
+    running.primed = true;
+    running.queue.push({
+      ask: { bookId: "", book: "-", term: "ready", sentence: "Say ready." },
+      text: "",
+      done: false,
+      error: null,
+      listeners: new Set(),
+      started: Date.now(),
+      firstText: null,
+      prime: true,
+    });
     next(running);
   }
 };
@@ -214,42 +364,91 @@ export interface GlanceDone {
   text: string;
   firstMs: number | null;
   totalMs: number;
-  via: "api" | "cli";
+  via: "api" | "cli" | "cache";
 }
 
 /** One glance as one streamed API call. Low effort: a glance needs speed, not deep thought. */
-const glanceByApi = async (key: string, ask: GlanceAsk, onText: (text: string) => void, signal: AbortSignal): Promise<GlanceDone> => {
+const glanceByApi = async (
+  key: string,
+  ask: GlanceAsk,
+  onText: (text: string) => void,
+  signal: AbortSignal,
+): Promise<GlanceDone> => {
   const started = Date.now();
   let first: number | null = null;
   let text = "";
   const stream = new Anthropic({ apiKey: key }).messages.stream(
-    { model: GLANCE_API_MODEL, max_tokens: 400, output_config: { effort: "low" }, system: GLANCE_SYSTEM, messages: [{ role: "user", content: askText(ask) }] },
+    {
+      model: GLANCE_API_MODEL,
+      max_tokens: 400,
+      output_config: { effort: "low" },
+      system: GLANCE_SYSTEM,
+      messages: [{ role: "user", content: askText(ask) }],
+    },
     { signal },
   );
   for await (const event of stream) {
-    if (event.type !== "content_block_delta" || event.delta.type !== "text_delta") continue;
+    if (
+      event.type !== "content_block_delta" ||
+      event.delta.type !== "text_delta"
+    )
+      continue;
     first ??= Date.now() - started;
     text += event.delta.text;
     onText(text);
   }
   const final = await stream.finalMessage();
-  if (final.stop_reason === "refusal") throw new Error("The model declined this glance.");
+  if (final.stop_reason === "refusal")
+    throw new Error("The model declined this glance.");
   if (!text.trim()) throw new Error("The glance came back empty.");
-  void remember(ask.bookId, ask.term, text.trim()).catch(() => {});
-  return { text: text.trim(), firstMs: first, totalMs: Date.now() - started, via: "api" };
+  void remember(ask, text.trim()).catch(() => {});
+  return {
+    text: text.trim(),
+    firstMs: first,
+    totalMs: Date.now() - started,
+    via: "api",
+  };
 };
 
-export const glance = async (ask: GlanceAsk, onText: (text: string) => void, signal: AbortSignal): Promise<GlanceDone> => {
+export const glance = async (
+  ask: GlanceAsk,
+  onText: (text: string) => void,
+  signal: AbortSignal,
+): Promise<GlanceDone> => {
+  const started = Date.now();
+  const saved = await cachedGlance(ask.bookId, ask.term, ask.sentence);
+  if (saved) {
+    onText(saved);
+    return {
+      text: saved,
+      firstMs: 0,
+      totalMs: Date.now() - started,
+      via: "cache",
+    };
+  }
   const key = apiKey();
   if (key) return glanceByApi(key, ask, onText, signal);
   clearTimeout(state.idle ?? undefined);
   const running = await worker();
+  if (signal.aborted) {
+    /* The reader moved on while the worker started. Leave it idle and do not ask. */
+    scheduleStop();
+    throw new DOMException("The glance was stopped.", "AbortError");
+  }
   for (const waiting of running.queue.splice(0).filter((job) => !job.prime)) {
     waiting.done = true;
     waiting.error = "Replaced by a newer glance.";
     notify(waiting);
   }
-  const job: Job = { ask, text: "", done: false, error: null, listeners: new Set(), started: Date.now(), firstText: null };
+  const job: Job = {
+    ask,
+    text: "",
+    done: false,
+    error: null,
+    listeners: new Set(),
+    started: Date.now(),
+    firstText: null,
+  };
   running.queue.push(job);
   next(running);
   return new Promise((resolve, reject) => {
@@ -258,9 +457,23 @@ export const glance = async (ask: GlanceAsk, onText: (text: string) => void, sig
       if (!job.done) return;
       job.listeners.delete(listener);
       if (job.error) reject(new Error(job.error));
-      else resolve({ text: job.text.trim(), firstMs: job.firstText && job.firstText - job.started, totalMs: Date.now() - job.started, via: "cli" });
+      else
+        resolve({
+          text: job.text.trim(),
+          firstMs: job.firstText && job.firstText - job.started,
+          totalMs: Date.now() - job.started,
+          via: "cli",
+        });
     };
     job.listeners.add(listener);
-    signal.addEventListener("abort", () => job.listeners.delete(listener), { once: true });
+    /* The answer still finishes and is saved. Only this caller stops waiting. */
+    signal.addEventListener(
+      "abort",
+      () => {
+        job.listeners.delete(listener);
+        reject(new DOMException("The glance was stopped.", "AbortError"));
+      },
+      { once: true },
+    );
   });
 };

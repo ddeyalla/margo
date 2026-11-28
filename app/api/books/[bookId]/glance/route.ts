@@ -10,11 +10,22 @@ import { parseGlance } from "@/lib/shared/glance";
    data folder, with its timings, so day-7 recall can be compared for words the reader glanced at and words they
    did not, and so the speed can be measured. */
 
-const log = async (entry: Record<string, unknown>) => {
+const write = async (entry: Record<string, unknown>) => {
   const dataDir = getConfig().dataDir;
   await mkdir(dataDir, { recursive: true });
   await appendFile(path.join(/*turbopackIgnore: true*/ dataDir, "glances.jsonl"), JSON.stringify({ at: new Date().toISOString(), ...entry }) + "\n");
 };
+
+/** How many log lines could not be written since the server started. A hole in the log is a hole in the data. */
+let logErrors = 0;
+export const glanceLogErrors = () => logErrors;
+
+/** Never throws: a log line that fails is counted and written to the server log, and the glance still answers. */
+const log = (entry: Record<string, unknown>): Promise<void> =>
+  write(entry).catch((error: unknown) => {
+    logErrors += 1;
+    console.error(`Could not write glances.jsonl (${logErrors} failed so far):`, error);
+  });
 
 /**
  * Body: { warm: true } starts the glance worker and answers 204. Or { term, sentence }: answers the glance as
@@ -30,9 +41,9 @@ export const POST = withBook(async ({ book, request }) => {
   const sentence = isObject(body) ? shortText(body.sentence, 600) : null;
   if (!term || !sentence) return Response.json({ error: "Expected { term, sentence } or { warm: true }." }, { status: 400 });
 
-  const saved = await cachedGlance(book.id, term);
+  const saved = await cachedGlance(book.id, term, sentence);
   if (saved) {
-    void log({ bookId: book.id, term, core: parseGlance(saved).core, cached: true, firstMs: 0, totalMs: 0 }).catch(() => {});
+    await log({ bookId: book.id, term, core: parseGlance(saved).core, cached: true, firstMs: 0, totalMs: 0 });
     return new Response(saved, { headers: { "Content-Type": "text/plain; charset=utf-8", "X-Glance": "cached" } });
   }
 
@@ -49,10 +60,14 @@ export const POST = withBook(async ({ book, request }) => {
           },
           request.signal,
         );
-        void log({ bookId: book.id, term, core: parseGlance(done.text).core, cached: false, via: done.via, firstMs: done.firstMs, totalMs: done.totalMs }).catch(() => {});
+        await log({ bookId: book.id, term, core: parseGlance(done.text).core, cached: false, via: done.via, firstMs: done.firstMs, totalMs: done.totalMs });
         controller.close();
       } catch (error) {
-        controller.error(error instanceof Error ? error : new Error("The glance failed."));
+        /* The reader let go early: it is still a glance, so it is logged, marked aborted. */
+        if (request.signal.aborted) await log({ bookId: book.id, term, core: null, cached: false, aborted: true });
+        try {
+          controller.error(error instanceof Error ? error : new Error("The glance failed."));
+        } catch {}
       }
     },
   });

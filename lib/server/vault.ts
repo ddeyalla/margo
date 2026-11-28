@@ -143,7 +143,12 @@ export const fileBookId = async (file: string): Promise<string | null> => {
     const head = buffer.toString("utf8", 0, bytesRead);
     if (!/^---\r?\n/.test(head)) return null;
     const end = head.indexOf("\n---", 3);
-    return (head.slice(0, end === -1 ? undefined : end).match(/^bookId: *(\S+)\s*$/m) ?? [])[1] ?? null;
+    const frontmatter = head.slice(0, end === -1 ? undefined : end);
+    /* A note of the reader's own may carry a `bookId` field. Only the app's files have an id of the right form and the marker. */
+    /* A very long title can push the marker past the bytes read; then the id alone has to do. */
+    if (end !== -1 && !/^generated:/m.test(frontmatter)) return null;
+    const id = (frontmatter.match(/^bookId: *(\S+)\s*$/m) ?? [])[1] ?? null;
+    return id && /^[0-9a-f]{40}$/.test(id) ? id : null;
   } catch {
     return null;
   } finally {

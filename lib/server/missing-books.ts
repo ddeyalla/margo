@@ -67,6 +67,7 @@ const describe = async (id: BookId, index: LibraryIndex, dataDir: string): Promi
       highlights: state.highlights.length,
       notes: state.notes.length,
       cardSets: state.cardSets.length,
+      quizzes: state.quizzes?.length ?? 0,
       threads: state.threads.length,
       hasPosition: state.position !== null,
     },

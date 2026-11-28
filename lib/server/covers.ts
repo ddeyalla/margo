@@ -3,6 +3,7 @@ import path from "node:path";
 import { createCanvas, loadImage, type Canvas } from "@napi-rs/canvas";
 import { unzipSync } from "fflate";
 import { getConfig } from "./config";
+import { pdfAssetsDir } from "./pdf-assets";
 import type { BookId } from "@/lib/shared/types";
 import type { FoundBook } from "./library";
 import { serialized, writeFileAtomic } from "./store";
@@ -79,7 +80,7 @@ const imageToJpeg = async (bytes: Uint8Array) => {
 /** The first page of a PDF, drawn at the cover width. */
 const pdfFirstPage = async (data: Uint8Array) => {
   const pdfjs = await import("pdfjs-dist/legacy/build/pdf.mjs");
-  const assets = path.join(/*turbopackIgnore: true*/ process.cwd(), "node_modules/pdfjs-dist");
+  const assets = pdfAssetsDir();
   const task = pdfjs.getDocument({
     data,
     standardFontDataUrl: `${assets}/standard_fonts/`,
@@ -98,8 +99,33 @@ const pdfFirstPage = async (data: Uint8Array) => {
   }
 };
 
-const makeCover = async ({ book, absPath }: FoundBook): Promise<Buffer | null> => {
-  const data = new Uint8Array(await readFile(absPath));
+/** Covers are drawn two at a time: each one holds a whole book file in memory, and a big import asks for many. */
+const COVERS_AT_ONCE = 2;
+let drawing = 0;
+const drawQueue: (() => void)[] = [];
+const drawSlot = async () => {
+  if (drawing >= COVERS_AT_ONCE) await new Promise<void>((resolve) => drawQueue.push(resolve));
+  else drawing += 1;
+  return () => {
+    const next = drawQueue.shift();
+    if (next) next();
+    else drawing -= 1;
+  };
+};
+
+const makeCover = async (found: FoundBook): Promise<Buffer | null> => {
+  const release = await drawSlot();
+  try {
+    return await drawCover(found);
+  } finally {
+    release();
+  }
+};
+
+const drawCover = async ({ book, absPath }: FoundBook): Promise<Buffer | null> => {
+  /* A view of the file bytes, not a copy: a copy of a big book doubles the memory held while the cover is drawn. */
+  const file = await readFile(absPath);
+  const data = new Uint8Array(file.buffer, file.byteOffset, file.byteLength);
   if (book.format === "pdf") return pdfFirstPage(data);
   const image = epubCover(data);
   return image ? imageToJpeg(image) : null;

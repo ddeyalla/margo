@@ -20,6 +20,9 @@ const jobs = ((globalThis as { [key: symbol]: unknown })[Symbol.for("margo.quiz-
   failed: new Map(),
 }) as Jobs;
 
+/** The longest a quiz may take to write. A hung tutor then fails the job, and the reader can try again. */
+export const QUIZ_TIMEOUT_MS = 15 * 60_000;
+
 const key = (bookId: string, chapter: string) => `${bookId}\n${chapter}`;
 
 /** The chapters of a book whose quiz is being written, and those whose last try failed, with why. */
@@ -39,19 +42,31 @@ export const quizJobs = (bookId: string) => {
 export const startQuiz = async ({ book }: FoundBook, chapter: string, labels: string[], providerId: ProviderId): Promise<void> => {
   const id = key(book.id, chapter);
   if (jobs.writing.has(id)) return;
-  const [state, settings] = await Promise.all([readBookState(book.id), readSettings()]);
-  if (state.quizzes.some((quiz) => quiz.chapter === chapter)) return;
+  /* Claimed before the first await, so two requests at once start one job. */
   jobs.writing.set(id, Date.now());
   jobs.failed.delete(id);
+  let state: Awaited<ReturnType<typeof readBookState>>;
+  let settings: Awaited<ReturnType<typeof readSettings>>;
+  try {
+    [state, settings] = await Promise.all([readBookState(book.id), readSettings()]);
+  } catch (error) {
+    jobs.writing.delete(id);
+    throw error;
+  }
+  if (state.quizzes.some((quiz) => quiz.chapter === chapter)) {
+    jobs.writing.delete(id);
+    return;
+  }
   const label = { title: state.meta?.title ?? book.fileTitle, author: state.meta?.author ?? book.fileAuthor };
   void (async () => {
     try {
-      const quiz = await writeQuiz(PROVIDERS[providerId], { bookId: book.id, book: label, chapter, labels }, { model: modelFor(settings.models, providerId), checkModel: CHECK_MODEL[providerId] }, new AbortController().signal);
+      const quiz = await writeQuiz(PROVIDERS[providerId], { bookId: book.id, book: label, chapter, labels }, { model: modelFor(settings.models, providerId), checkModel: CHECK_MODEL[providerId] }, AbortSignal.timeout(QUIZ_TIMEOUT_MS));
       await updateBookState(book.id, (current) =>
         current.quizzes.some((q) => q.chapter === chapter) ? current : { ...current, quizzes: [...current.quizzes, quiz] },
       );
     } catch (error) {
-      jobs.failed.set(id, error instanceof Error ? error.message : "The quiz couldn't be written.");
+      const timedOut = error instanceof Error && error.name === "TimeoutError";
+      jobs.failed.set(id, timedOut ? "The tutor took too long to write the quiz." : error instanceof Error ? error.message : "The quiz couldn't be written.");
       console.warn(`Could not write the quiz for “${chapter}”:`, error);
     } finally {
       jobs.writing.delete(id);

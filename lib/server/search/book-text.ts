@@ -4,6 +4,7 @@ import { unzipSync } from "fflate";
 import { chapterAt, pageText, readOutline } from "@/components/reader/pdf";
 import * as CFI from "@/public/vendor/foliate-js/epubcfi.js";
 import type { Anchor } from "@/lib/shared/types";
+import { pdfAssetsDir } from "../pdf-assets";
 
 /**
  * One run of a book's text with the place it starts: a paragraph or other block of an EPUB section, or a line
@@ -98,7 +99,8 @@ const fragmentOf = (href: string) => {
   }
 };
 
-const squash = (text: string) => text.replace(/[\s­]+/g, " ").trim();
+/** Soft hyphens are removed, not turned into spaces, so "inter\u00adnational" stays one word. */
+const squash = (text: string) => text.replace(/\u00ad/g, "").replace(/\s+/g, " ").trim();
 
 /** Table of contents labels by file, each with the element id it starts at, or null for the top of the file. */
 type TocMap = Map<string, { fragment: string | null; label: string }[]>;
@@ -156,17 +158,19 @@ const sectionBlocks = (doc: XmlDocument): { text: string; first: XmlNode; offset
   /* Ids met since the last block began, so a table of contents entry that points at an anchor finds the block after it. */
   const idsBefore = new Map<XmlNode, string[]>();
   let pendingIds: string[] = [];
-  const visit = (node: XmlNode, block: XmlNode) => {
+  /* Returns the block that text is in at the end of `node`: text after a nested block starts a block of its own. */
+  const visit = (node: XmlNode, block: XmlNode): XmlNode => {
+    let current = block;
     for (const child of Array.from(node.childNodes as ArrayLike<XmlNode>)) {
       if (isText(child)) {
         const value = child.nodeValue ?? "";
-        const existing = blocks.get(block);
+        const existing = blocks.get(current);
         if (existing) existing.pieces.push(value);
         else {
           const start = value.search(/\S/);
           if (start < 0) continue;
-          blocks.set(block, { first: child, offset: start, pieces: [value] });
-          idsBefore.set(block, pendingIds);
+          blocks.set(current, { first: child, offset: start, pieces: [value] });
+          idsBefore.set(current, pendingIds);
           pendingIds = [];
         }
       } else if (isElement(child)) {
@@ -174,10 +178,14 @@ const sectionBlocks = (doc: XmlDocument): { text: string; first: XmlNode; offset
         if (SKIP.has(name)) continue;
         const id = child.getAttribute("id");
         if (id) pendingIds.push(id);
-        if (name === "br") blocks.get(block)?.pieces.push(" ");
-        visit(child, BLOCKS.has(name) ? child : block);
+        if (name === "br") blocks.get(current)?.pieces.push(" ");
+        if (BLOCKS.has(name)) {
+          visit(child, child);
+          current = {} as XmlNode;
+        } else current = visit(child, current);
       }
     }
+    return current;
   };
   if (doc.documentElement) visit(doc.documentElement, doc.documentElement);
   return [...blocks.entries()]
@@ -246,7 +254,7 @@ export const epubBlocks = (zip: Uint8Array): TextBlock[] => {
  */
 export const pdfBlocks = async (data: Uint8Array): Promise<TextBlock[]> => {
   const pdfjs = await import("pdfjs-dist/legacy/build/pdf.mjs");
-  const assets = path.join(/*turbopackIgnore: true*/ process.cwd(), "node_modules/pdfjs-dist");
+  const assets = pdfAssetsDir();
   const task = pdfjs.getDocument({
     data,
     standardFontDataUrl: `${assets}/standard_fonts/`,

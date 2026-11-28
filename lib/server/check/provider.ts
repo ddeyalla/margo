@@ -26,7 +26,8 @@ export const checkerFor = (id: ProviderId): Checker => ({ provider: PROVIDERS[id
 /** The checker for a caller that named no tutor: the reader's own choice, else the first tutor that is ready. */
 export const defaultChecker = async (): Promise<Checker | null> => {
   const chosen = (await readSettings()).provider;
-  if (chosen) return checkerFor(chosen);
-  const ready = (await probeProviders()).find((provider) => provider.status === "ready");
+  const providers = await probeProviders();
+  /* The reader's choice counts only while it is ready. Otherwise the first tutor that is ready checks. */
+  const ready = providers.find((provider) => provider.id === chosen && provider.status === "ready") ?? providers.find((provider) => provider.status === "ready");
   return ready ? checkerFor(ready.id) : null;
 };

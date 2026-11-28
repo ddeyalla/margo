@@ -43,17 +43,25 @@ export const apiCost = (model: string, usage: BetaUsage): number | null => {
   return dollars / 1_000_000;
 };
 
-/** Each model's context window, asked once per server. A failed lookup is tried again next time. */
+/** Each model's context window, asked once per server. A failed lookup is tried again after a minute. */
 const windows = ((globalThis as { [key: symbol]: unknown })[Symbol.for("margo.context-windows")] ??= new Map()) as Map<string, number>;
+const windowFailed = ((globalThis as { [key: symbol]: unknown })[Symbol.for("margo.context-window-failed")] ??= new Map()) as Map<string, number>;
 
-const contextWindow = async (client: Anthropic, model: string): Promise<number | null> => {
+/** The longest the lookup may take. The answer is saved without it, so it must never hold the turn. */
+const WINDOW_TIMEOUT_MS = 5_000;
+const WINDOW_RETRY_MS = 60_000;
+
+const contextWindow = async (client: Anthropic, model: string, signal: AbortSignal): Promise<number | null> => {
   const known = windows.get(model);
   if (known) return known;
+  if (Date.now() - (windowFailed.get(model) ?? 0) < WINDOW_RETRY_MS) return null;
   try {
-    const window = (await client.models.retrieve(model)).max_input_tokens;
+    const window = (await client.models.retrieve(model, undefined, { signal: AbortSignal.any([signal, AbortSignal.timeout(WINDOW_TIMEOUT_MS)]), maxRetries: 0 })).max_input_tokens;
     if (window) windows.set(model, window);
+    else windowFailed.set(model, Date.now());
     return window;
   } catch {
+    windowFailed.set(model, Date.now());
     return null;
   }
 };
@@ -90,10 +98,12 @@ async function* run(turn: TutorTurn, signal: AbortSignal): AsyncGenerator<TutorE
     return;
   }
   const client = new Anthropic({ apiKey: key });
+  const model = turn.model ?? API_DEFAULT_MODEL;
+  let stream: ReturnType<typeof client.beta.messages.stream> | null = null;
   try {
-    const stream = client.beta.messages.stream(
+    stream = client.beta.messages.stream(
       {
-        model: turn.model ?? API_DEFAULT_MODEL,
+        model,
         max_tokens: 64000,
         output_config: { effort: "medium" },
         system: turn.system,
@@ -113,9 +123,12 @@ async function* run(turn: TutorTurn, signal: AbortSignal): AsyncGenerator<TutorE
     }
     const final = await stream.finalMessage();
     /* Priced by the model that answered, which a fallback may have changed. */
-    yield { type: "usage", usage: apiUsage(final.model, final.usage, await contextWindow(client, final.model)) };
+    yield { type: "usage", usage: apiUsage(final.model, final.usage, await contextWindow(client, final.model, signal)) };
     if (final.stop_reason === "refusal") yield { type: "error", message: "The model declined to answer this." };
   } catch (error) {
+    /* What was billed before a stop or a failure still counts: the tokens the stream had reported so far. */
+    const partial = stream?.currentMessage;
+    if (partial?.usage) yield { type: "usage", usage: apiUsage(partial.model || model, partial.usage, windows.get(partial.model || model) ?? null) };
     if (signal.aborted || error instanceof Anthropic.APIUserAbortError) return;
     yield { type: "error", message: error instanceof Anthropic.APIError ? error.message : "The API request failed." };
   }

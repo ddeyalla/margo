@@ -7,6 +7,8 @@ export const VOICE_MODEL_NAME = "kokoro-multi-lang-v1_0";
 export const VOICE_MODEL_URL = `https://github.com/k2-fsa/sherpa-onnx/releases/download/tts-models/${VOICE_MODEL_NAME}.tar.bz2`;
 /** The archive's exact size. A download of any other length is thrown away. */
 export const VOICE_MODEL_BYTES = 349_886_476;
+/** The archive's SHA-256, as the release lists it (GitHub API, tts-models). */
+export const VOICE_MODEL_SHA256 = "60703707bc05ccd48d60e1eb723f38b07d6e474795a0b6a588d7220400e0f7a4";
 /** Longer text is refused: foliate hands out one paragraph at a time. */
 export const MAX_TEXT = 4000;
 
@@ -25,7 +27,7 @@ export interface Voice extends Loaded {
 }
 
 const kokoro = localModel<Voice>(
-  { name: VOICE_MODEL_NAME, url: VOICE_MODEL_URL, bytes: VOICE_MODEL_BYTES, files: ["model.onnx", "voices.bin", "tokens.txt", "lexicon-us-en.txt", "lexicon-gb-en.txt"], label: "voice model" },
+  { name: VOICE_MODEL_NAME, url: VOICE_MODEL_URL, bytes: VOICE_MODEL_BYTES, sha256: VOICE_MODEL_SHA256, files: ["model.onnx", "voices.bin", "tokens.txt", "lexicon-us-en.txt", "lexicon-gb-en.txt"], label: "voice model" },
   VOICE_IDLE_MS,
 );
 

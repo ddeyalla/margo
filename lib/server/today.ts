@@ -7,7 +7,7 @@ import { dayWork, MINIMUM_MINUTES, meetsMinimum, streakOf, type Streak } from "@
 import type { BookId, BookState } from "@/lib/shared/types";
 import { readActivity } from "./activity";
 import { readCourses } from "./courses/store";
-import { readLibrary } from "./library";
+import { recentLibrary } from "./library";
 import { bookText } from "./search/index";
 import { readSettings } from "./settings";
 import { bookStateUpdatedAt, readBookState } from "./store";
@@ -38,12 +38,23 @@ export interface Today {
   streak: Streak;
 }
 
+/** Word counts by parsed text. `bookText` gives the same object until the book changes, so each is counted once. */
+const wordCounts = new WeakMap<object, number>();
+const wordsIn = (text: { blocks: { text: string }[] }) => {
+  let words = wordCounts.get(text);
+  if (words === undefined) {
+    words = text.blocks.reduce((sum, block) => sum + countWords(block.text), 0);
+    wordCounts.set(text, words);
+  }
+  return words;
+};
+
 const titleOf = (state: BookState | null, fileTitle: string) => state?.meta?.title || fileTitle;
 
 /** What Today shows on home, read from every book's state, the Courses and the activity log. */
 export const readToday = async (now = new Date()): Promise<Today> => {
   const [{ books }, { courses }, activity, { dailyLoad }] = await Promise.all([
-    readLibrary(),
+    recentLibrary(),
     readCourses().catch(() => ({ courses: [] as Course[] })),
     readActivity().catch(emptyActivity),
     readSettings(),
@@ -83,7 +94,7 @@ export const readToday = async (now = new Date()): Promise<Today> => {
   let current: Today["current"] = null;
   if (last) {
     const text = await bookText(last.id, { extract: false }).catch(() => null);
-    const words = text ? text.blocks.reduce((sum, block) => sum + countWords(block.text), 0) : 0;
+    const words = text ? wordsIn(text) : 0;
     current = { id: last.id, title: last.title, minutesLeft: text ? minutesLeft(words, 1 - (last.state?.position?.fraction ?? 0)) : null };
   }
 

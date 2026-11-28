@@ -119,11 +119,18 @@ const acquire = async (lock: string): Promise<() => Promise<void>> => {
     const held = await look(lock);
     if (!held) continue;
     if (await abandoned(lock, held)) await takeOver(lock, held);
-    else await sleep(wait + Math.random() * wait);
+    /* Also after a lost takeover, so waiters do not spin on the file system while another one clears the lock. */
+    await sleep(wait + Math.random() * wait);
   }
   const beat = setInterval(() => {
-    const now = new Date();
-    void utimes(lock, now, now).catch(() => undefined);
+    /* Only our own lock is touched: one taken over as stale belongs to someone else now, and must not look alive. */
+    void look(lock)
+      .then((held) => {
+        if (held?.token !== token) return;
+        const now = new Date();
+        return utimes(lock, now, now);
+      })
+      .catch(() => undefined);
   }, BEAT_MS);
   beat.unref();
   return async () => {
