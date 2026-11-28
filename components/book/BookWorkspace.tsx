@@ -659,8 +659,8 @@ export function BookWorkspace({
                   }}
                 />
               ) : null}
-              {quizChapter && !reviewing ? (
-                <QuizSheet quizzes={quizzes} chapter={quizChapter} retest={quizRetest} toc={toc} provider={provider} unavailable={unavailable} onClose={closeQuiz} onJump={jumpTo} />
+              {quizChapter ? (
+                <QuizSheet quizzes={quizzes} chapter={quizChapter} retest={quizRetest} toc={toc} provider={provider} unavailable={unavailable} shown={!reviewing} onClose={closeQuiz} onJump={jumpTo} />
               ) : null}
               {study.shown ? <GoDeeperSheet bookId={book.id} study={study} tutor={tutor} provider={provider} unavailable={unavailable} onJump={jumpTo} /> : null}
               {!tocDocked && !error ? (

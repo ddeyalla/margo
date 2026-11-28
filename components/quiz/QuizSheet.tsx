@@ -361,6 +361,7 @@ export function QuizSheet({
   toc,
   provider,
   unavailable,
+  shown = true,
   onClose,
   onJump,
 }: {
@@ -371,6 +372,8 @@ export function QuizSheet({
   toc: TocEntry[] | null;
   provider: ProviderId | null;
   unavailable: string | null;
+  /** Off while a review is open: the quiz stays mounted with its answers, but is not on the top layer. */
+  shown?: boolean;
   onClose(): void;
   onJump(anchor: Anchor): void;
 }) {
@@ -407,6 +410,7 @@ export function QuizSheet({
       /* A test part-way through lives only in this modal, so a stray click outside must not end it. */
       lightDismiss={false}
       typingKeepsEscape
+      shown={shown}
       onClose={onClose}
     >
         {quiz ? (

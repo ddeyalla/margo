@@ -1,5 +1,4 @@
 import "katex/dist/katex.min.css";
-import katex from "katex";
 import { EditorView, WidgetType } from "@codemirror/view";
 import type { Embed } from "@/lib/shared/notes";
 import { hostFacet } from "./host";
@@ -59,6 +58,24 @@ export class RuleWidget extends WidgetType {
   }
 }
 
+type Katex = typeof import("katex").default;
+let katexLib: Katex | null = null;
+let katexLoading: Promise<Katex> | null = null;
+
+/** Loads KaTeX on first use, so the first load of the editor does not carry it. */
+export function loadKatex(): Promise<Katex> {
+  return (katexLoading ??= import("katex").then((m) => (katexLib = m.default)));
+}
+
+function drawMath(box: HTMLElement, katex: Katex, source: string, display: boolean) {
+  try {
+    box.innerHTML = katex.renderToString(source, { displayMode: display, throwOnError: true, output: "htmlAndMathml" });
+  } catch {
+    box.className += " cm-math-error";
+    box.textContent = display ? `$$\n${source}\n$$` : `$$${source}$$`;
+  }
+}
+
 /* Math between double dollars, as in chat (remark-math with single-dollar math off), drawn by KaTeX. Clicking it
    puts the caret there, which shows the source to edit. */
 export class MathWidget extends WidgetType {
@@ -74,11 +91,22 @@ export class MathWidget extends WidgetType {
   toDOM() {
     const box = document.createElement(this.display ? "div" : "span");
     box.className = this.display ? "cm-math-block" : "cm-math-inline";
-    try {
-      box.innerHTML = katex.renderToString(this.source, { displayMode: this.display, throwOnError: true, output: "htmlAndMathml" });
-    } catch {
-      box.className += " cm-math-error";
-      box.textContent = this.display ? `$$\n${this.source}\n$$` : `$$${this.source}$$`;
+    if (katexLib) drawMath(box, katexLib, this.source, this.display);
+    else {
+      /* The source holds the place, unseen, until KaTeX arrives. It keeps the line from jumping. */
+      box.textContent = this.source;
+      box.style.visibility = "hidden";
+      void loadKatex().then(
+        (katex) => {
+          box.style.visibility = "";
+          drawMath(box, katex, this.source, this.display);
+        },
+        () => {
+          box.style.visibility = "";
+          box.className += " cm-math-error";
+          box.textContent = this.display ? `$$\n${this.source}\n$$` : `$$${this.source}$$`;
+        },
+      );
     }
     return box;
   }

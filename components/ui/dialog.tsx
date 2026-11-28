@@ -13,8 +13,14 @@ import { IconButton } from ".";
 export function ModalDialog({
   onClose,
   lightDismiss = true,
+  shown = true,
   ...props
-}: Omit<ComponentProps<"dialog">, "ref" | "open" | "onClose" | "onClick"> & { onClose(): void; lightDismiss?: boolean }) {
+}: Omit<ComponentProps<"dialog">, "ref" | "open" | "onClose" | "onClick"> & {
+  onClose(): void;
+  lightDismiss?: boolean;
+  /** Off keeps the dialog mounted, with its state, but takes it off the top layer. Only one modal is ever open. */
+  shown?: boolean;
+}) {
   const ref = useRef<HTMLDialogElement>(null);
   /* What had focus before the dialog mounted, read before a field inside it can take focus. */
   const [opener] = useState(() => (typeof document !== "undefined" && document.activeElement instanceof HTMLElement ? document.activeElement : null));
@@ -23,11 +29,21 @@ export function ModalDialog({
   const pressOnBackdrop = useRef(false);
   /* Set while an IME composes text: its Escape ends the composition and does not close the dialog. */
   const composing = useRef(false);
+  /* Set when this code closes the dialog on purpose, so the close event does not call onClose. */
+  const hiding = useRef(false);
 
   /* No close() on cleanup: its close event would call onClose after a remount. Unmounting takes the dialog off the top layer anyway. */
   useEffect(() => {
     const dialog = ref.current;
-    if (!dialog || dialog.open) return;
+    if (!dialog) return;
+    if (!shown) {
+      if (dialog.open) {
+        hiding.current = true;
+        dialog.close();
+      }
+      return;
+    }
+    if (dialog.open) return;
     /* Opening moves focus to the dialog's first control. A field that took focus as it mounted keeps it, and a
        dialog that can hold focus itself takes it, so a key meant for the dialog never presses a button. */
     const held = dialog.contains(document.activeElement) ? document.activeElement : null;
@@ -42,14 +58,18 @@ export function ModalDialog({
         if (!now || now === document.body) opener.focus({ preventScroll: true });
       });
     };
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- once, on mount; the opener never changes
-  }, []);
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- the opener never changes
+  }, [shown]);
 
   return (
     <dialog
       ref={ref}
       {...props}
-      onClose={onClose}
+      style={shown ? props.style : { ...props.style, display: "none" }}
+      onClose={() => {
+        if (hiding.current) hiding.current = false;
+        else onClose();
+      }}
       onCancel={(event) => {
         if (composing.current) event.preventDefault();
         else props.onCancel?.(event);
@@ -87,6 +107,7 @@ export function BookModal({
   veiled = false,
   lightDismiss = true,
   typingKeepsEscape = false,
+  shown = true,
   onEscape,
   onClose,
   children,
@@ -99,6 +120,8 @@ export function BookModal({
   lightDismiss?: boolean;
   /** Escape pressed in a text field is left to the field. */
   typingKeepsEscape?: boolean;
+  /** Off hides the modal and keeps what is inside it, such as answers typed so far. See ModalDialog. */
+  shown?: boolean;
   /** Takes over Escape: the browser does not close the dialog, and this runs instead. For a close that can fail, such as a save. */
   onEscape?(): void;
   onClose(): void;
@@ -109,6 +132,7 @@ export function BookModal({
       aria-label={label}
       tabIndex={-1}
       lightDismiss={lightDismiss}
+      shown={shown}
       onClose={onClose}
       onCancel={(event) => {
         const now = document.activeElement;

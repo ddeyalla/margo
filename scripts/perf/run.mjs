@@ -430,7 +430,8 @@ const runElectron = async (tmp, ud, book, runIndex) => {
     const scrollStart = await cdp.eval(`performance.now()`);
     const vp = await cdp.eval(`({ w: innerWidth, h: innerHeight })`);
     for (let i = 0; i < 150; i++) {
-      await cdp.send("Input.dispatchMouseEvent", { type: "mouseWheel", x: vp.w / 2, y: vp.h / 2, deltaX: 0, deltaY: 80 });
+      // A hidden or covered window may never answer a wheel event. Do not wait more than 300 ms for each one.
+      await Promise.race([cdp.send("Input.dispatchMouseEvent", { type: "mouseWheel", x: vp.w / 2, y: vp.h / 2, deltaX: 0, deltaY: 80 }), sleep(300)]);
       await sleep(16);
     }
     await sleep(500);
