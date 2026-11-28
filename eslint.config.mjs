@@ -20,6 +20,8 @@ const eslintConfig = defineConfig([
     "lib/server/speech-process.cjs",
     "lib/server/voice-process.cjs",
     "lib/server/voice-text.cjs",
+    // The perf probe is plain Node (CommonJS), loaded into Electron by scripts/perf/run.mjs.
+    "scripts/perf/*.cjs",
     "dist-app/**",
     // Agent worktrees: other checkouts of this repo, each with its own build output.
     ".claude/**",
