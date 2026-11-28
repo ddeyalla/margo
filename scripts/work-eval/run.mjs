@@ -6,7 +6,7 @@ import { spawn } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { createJiti } from "../../node_modules/jiti/lib/jiti.mjs";
+import { createJiti } from "jiti";
 
 const repo = path.resolve(import.meta.dirname, "../..");
 const dir = process.argv[2];

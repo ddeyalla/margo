@@ -23,13 +23,26 @@ export async function* streamChat(request: ChatRequest, signal: AbortSignal): As
   }
 
   const reader = response.body.pipeThrough(new TextDecoderStream()).getReader();
+  /* One bad line is reported as an error event. The lines after it are still read. */
+  const parse = (line: string): ChatStreamEvent => {
+    try {
+      return JSON.parse(line) as ChatStreamEvent;
+    } catch {
+      return { type: "error", message: "The tutor sent a reply the app could not read." };
+    }
+  };
   let buffer = "";
-  for (;;) {
-    const { value, done } = await reader.read();
-    if (done) break;
-    const { lines, rest } = takeLines(buffer + value);
-    buffer = rest;
-    for (const line of lines) yield JSON.parse(line) as ChatStreamEvent;
+  try {
+    for (;;) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      const { lines, rest } = takeLines(buffer + value);
+      buffer = rest;
+      for (const line of lines) yield parse(line);
+    }
+    if (buffer.trim()) yield parse(buffer);
+  } finally {
+    /* A consumer that stops early frees the connection. */
+    await reader.cancel().catch(() => undefined);
   }
-  if (buffer.trim()) yield JSON.parse(buffer) as ChatStreamEvent;
 }

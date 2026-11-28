@@ -92,7 +92,8 @@ export const MAX_DECIDED = 200;
 
 /** The suggestions with only the newest decided ones kept. Waiting ones all stay. */
 const trimmed = (all: Suggestion[]): Suggestion[] => {
-  const decided = all.filter((entry) => entry.status !== "pending");
+  /* Oldest decision first, by when it was decided, so a reader's recent choice is never the one dropped. */
+  const decided = all.filter((entry) => entry.status !== "pending").sort((a, b) => (a.decidedAt ?? a.createdAt ?? "").localeCompare(b.decidedAt ?? b.createdAt ?? ""));
   const dropped = new Set(decided.slice(0, Math.max(0, decided.length - MAX_DECIDED)).map((entry) => entry.id));
   return all.filter((entry) => !dropped.has(entry.id));
 };

@@ -164,6 +164,13 @@ export const parseQuizReply = (text: string, blocks: number, replacing?: number)
   }
   const questions = (value as { questions?: unknown } | null)?.questions;
   if (!Array.isArray(questions)) return 'The reply needs a "questions" list.';
+  /** The first MAX_QUESTIONS, with a "why" in place of the last one when the cut left none. */
+  const keepWithWhy = (all: QuizDraft): QuizDraft => {
+    const kept = all.slice(0, MAX_QUESTIONS);
+    const why = all.find((d) => d.kind === "why");
+    if (why && !kept.includes(why)) kept[kept.length - 1] = why;
+    return kept;
+  };
   const draft: QuizDraft = [];
   for (const item of questions) {
     const q = (item ?? {}) as Record<string, unknown>;
@@ -178,6 +185,8 @@ export const parseQuizReply = (text: string, blocks: number, replacing?: number)
   }
   if (replacing) return draft.length ? draft : `Write ${replacing} question${replacing === 1 ? "" : "s"}; the reply had none.`;
   if (draft.length < MIN_QUESTIONS) return `Write ${MIN_QUESTIONS} to ${MAX_QUESTIONS} questions; the reply had ${draft.length}.`;
-  if (!draft.some((d) => d.kind === "why")) return 'Include at least one "why" question.';
-  return draft.slice(0, MAX_QUESTIONS);
+  /* The check is on the questions kept, after the cut to the most allowed, so the cut can never remove the last "why". */
+  const kept = keepWithWhy(draft);
+  if (!kept.some((d) => d.kind === "why")) return 'Include at least one "why" question.';
+  return kept;
 };

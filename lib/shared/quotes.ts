@@ -18,7 +18,7 @@ export const sameAnchor = (a: Anchor, b: Anchor): boolean =>
 export const quoteMessage = (count: number) => (count === 1 ? "Explain this passage." : "Explain these passages.");
 
 /* A citation is a Markdown link to "#cite-N". A relative fragment, so react-markdown keeps the href as written. */
-const CITE_HREF = /^#cite-(\d{1,3})$/;
+const CITE_HREF = /^#cite-(\d+)$/;
 
 /** The passage number a link cites, or null for an ordinary link. */
 export const citedNumber = (href: string | null | undefined): number | null => {
@@ -27,7 +27,7 @@ export const citedNumber = (href: string | null | undefined): number | null => {
 };
 
 /* [claim](#cite-N). The claim holds no brackets: the tutor is asked for a few plain words. */
-const CITATION = /\[([^\[\]\n]+)\]\(#cite-(\d{1,3})\)/g;
+const CITATION = /\[([^\[\]\n]+)\]\(#cite-(\d+)\)/g;
 
 /** Fenced and inline code, which a citation never sits in. Blanked to spaces so offsets stay put. */
 const withoutCode = (text: string) =>

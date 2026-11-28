@@ -7,6 +7,7 @@ import { recallAt, replaySchedule } from "./schedule";
 import { isStudy, type LearnerTurn, type StudyThread } from "./study";
 import { isJustTellMe } from "./work";
 import type { Anchor, BookId, BookState, CardSet, Highlight, Rating, Thread } from "./types";
+import { compareIso } from "./time";
 
 /*
  * The learner ledger: one line per piece of evidence about what the reader knows, across every book. The log only
@@ -226,7 +227,7 @@ export const evidenceOf = (bookId: BookId, state: Pick<BookState, "highlights" |
     ...state.cardSets.flatMap((set) => cardEvidence(bookId, set)),
     ...state.quizzes.flatMap((quiz) => quizEvidence(bookId, quiz)),
     ...state.boards.flatMap((board) => boardEvidence(bookId, board)),
-  ].sort((a, b) => a.at.localeCompare(b.at));
+  ].sort((a, b) => compareIso(a.at, b.at));
 
 /* Writing. */
 
@@ -244,7 +245,7 @@ export const newEvents = (log: readonly LedgerEvent[], evidence: readonly Eviden
   const meet = (key: string, time: number) => met.set(key, [...(met.get(key) ?? []), time]);
   for (const event of log) meet(itemKey(event), Date.parse(event.at));
   const added: LedgerEvent[] = [];
-  for (const { exposedAt, ...draft } of [...evidence].sort((a, b) => a.at.localeCompare(b.at))) {
+  for (const { exposedAt, ...draft } of [...evidence].sort((a, b) => compareIso(a.at, b.at))) {
     if (known.has(draft.id)) continue;
     known.add(draft.id);
     const at = Date.parse(draft.at);
@@ -322,7 +323,7 @@ const stateOf = (events: readonly LedgerEvent[], now: Date): Pick<LedgerItem, "s
 /** Each item the events are about, with where it stands now. Only strong evidence makes one held, and held fades. */
 export const ledgerItems = (events: readonly LedgerEvent[], now: Date): LedgerItem[] => {
   const groups = new Map<string, LedgerEvent[]>();
-  for (const event of [...events].sort((a, b) => a.at.localeCompare(b.at))) groups.set(itemKey(event), [...(groups.get(itemKey(event)) ?? []), event]);
+  for (const event of [...events].sort((a, b) => compareIso(a.at, b.at))) groups.set(itemKey(event), [...(groups.get(itemKey(event)) ?? []), event]);
   return [...groups.values()].map((group) => {
     const checks = group.filter((event) => event.outcome !== null);
     /* A check names the item best: a card's fact or a quiz question, over the line that was highlighted. */

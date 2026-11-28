@@ -15,7 +15,7 @@ export const parseGlance = (text: string): Glance => {
   let example = "";
   let core: boolean | null = null;
   for (const raw of text.split("\n")) {
-    const line = raw.trim().replace(/^\d\.\s*/, "");
+    const line = raw.trim().replace(/^\d\.\s+/, "");
     if (!line) continue;
     const kind = /^kind:\s*(\w*)/i.exec(line);
     if (kind) core = kind[1].toLowerCase().startsWith("core") ? true : kind[1].toLowerCase().startsWith("back") ? false : null;

@@ -8,7 +8,7 @@ export const positiveOrNull = (value: unknown): number | null => (typeof value =
 /** A token count at a glance: 950, 1.2K, 312K, 1M. */
 export const formatTokens = (count: number): string => {
   if (count < 1000) return String(count);
-  if (count < 1_000_000) return `${count < 10_000 ? (count / 1000).toFixed(1).replace(/\.0$/, "") : Math.round(count / 1000)}K`;
+  if (count < 999_500) return `${count < 10_000 ? (count / 1000).toFixed(1).replace(/\.0$/, "") : Math.round(count / 1000)}K`;
   return `${(count / 1_000_000).toFixed(count < 10_000_000 ? 1 : 0).replace(/\.0$/, "")}M`;
 };
 
@@ -84,7 +84,8 @@ export const threadUsage = (thread: Thread): ThreadUsage => {
     let costUsd = usage.costUsd;
     if (costUsd !== null && usage.costScope === "session" && usage.sessionId) {
       costUsd = Math.max(0, costUsd - (costs.get(usage.sessionId) ?? 0));
-      costs.set(usage.sessionId, usage.costUsd ?? 0);
+      /* A lower total than before is a restarted count, not a new baseline: keep the higher one. */
+      costs.set(usage.sessionId, Math.max(costs.get(usage.sessionId) ?? 0, usage.costUsd ?? 0));
     }
     rows.push({ index, answer: answers, usage, tokens, costUsd });
   });

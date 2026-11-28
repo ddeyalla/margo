@@ -1,4 +1,3 @@
-import { isQuizSet } from "./items";
 import { studyDay } from "./schedule";
 import type { ChapterQuiz } from "./quiz";
 import type { ActivityFile } from "./mastery";
@@ -18,6 +17,21 @@ export interface DayWork {
   cards: number;
 }
 
+/**
+ * The ratings a set got on each study day. The saved day counts are exact; the history covers sets saved before
+ * they were kept. For a day in both, the larger count is the true one, as the history holds the same ratings.
+ */
+const ratingsByDay = (set: CardSet): Record<string, number> => {
+  const days: Record<string, number> = {};
+  for (const record of set.history ?? []) {
+    if (record.test) continue;
+    const day = studyDay(new Date(record.at));
+    days[day] = (days[day] ?? 0) + 1;
+  }
+  for (const [day, count] of Object.entries(set.ratingDays ?? {})) days[day] = Math.max(days[day] ?? 0, count);
+  return days;
+};
+
 /** Each study day's work across the library: time from the activity log, ratings from card histories, quiz attempts. */
 export const dayWork = (activity: ActivityFile, books: readonly { cardSets: CardSet[]; quizzes: ChapterQuiz[] }[]): Map<string, DayWork> => {
   const days = new Map<string, DayWork>();
@@ -30,11 +44,16 @@ export const dayWork = (activity: ActivityFile, books: readonly { cardSets: Card
     for (const seconds of Object.values(byBook)) at(day).seconds += (seconds.reading ?? 0) + (seconds.review ?? 0) + (seconds.quiz ?? 0);
   }
   for (const book of books) {
-    for (const set of book.cardSets) for (const record of (set.history ?? []).filter((entry) => !entry.test)) at(studyDay(new Date(record.at))).ratings++;
+    for (const set of book.cardSets) for (const [day, count] of Object.entries(ratingsByDay(set))) at(day).ratings += count;
     for (const quiz of book.quizzes) for (const attempt of quiz.attempts) at(studyDay(new Date(attempt.at))).quizzes++;
   }
-  const made = books.flatMap((book) => book.cardSets.filter((set) => set.cues.length && !isQuizSet(set)).map((set) => studyDay(new Date(set.createdAt))));
-  for (const [day, work] of days) work.cards = made.filter((madeOn) => madeOn <= day).length;
+  /* Quiz sets count too: their reviews count as ratings, so a library of them alone can still make a session. */
+  const made = books.flatMap((book) => book.cardSets.filter((set) => set.cues.length > 0).map((set) => studyDay(new Date(set.createdAt)))).sort();
+  let count = 0;
+  for (const day of [...days.keys()].sort()) {
+    while (count < made.length && made[count] <= day) count++;
+    days.get(day)!.cards = count;
+  }
   return days;
 };
 

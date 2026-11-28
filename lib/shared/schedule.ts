@@ -1,6 +1,7 @@
 import { fsrs, generatorParameters, Rating as FsrsRating, State, type Card, type Grade } from "ts-fsrs";
 import { lastRecord, recordSignal } from "./confidence";
 import { DEFAULT_DAILY_LOAD, type CardSet, type Cue, type DailyLoad, type Rating, type Schedule, type ScheduleState, type Stance } from "./types";
+import { compareIso } from "./time";
 
 const scheduler = fsrs(
   generatorParameters({
@@ -158,7 +159,8 @@ export const applyReview = (set: CardSet, review: Review, now: Date): CardSet =>
     schedule,
     cues: set.cues.map((cue) => (cue.id === review.cueId ? { ...cue, lastRating: review.rating } : cue)),
     learningCueId: inLearning(schedule) ? review.cueId : null,
-    introducedOn: set.introducedOn ?? studyDay(now),
+    /* A set that is already past "new" (a banked quiz set) was not introduced by this rating: it is a review. */
+    introducedOn: set.introducedOn ?? (set.schedule.state === "new" ? studyDay(now) : null),
     history: [
       ...(set.history ?? []),
       {
@@ -171,6 +173,7 @@ export const applyReview = (set: CardSet, review: Review, now: Date): CardSet =>
         ...(review.test ? { test: true } : {}),
       },
     ].slice(-HISTORY_LIMIT),
+    ...(review.test ? {} : { ratingDays: { ...set.ratingDays, [studyDay(now)]: (set.ratingDays?.[studyDay(now)] ?? 0) + 1 } }),
   };
 };
 
@@ -189,7 +192,7 @@ const reviewedOn = (sets: readonly CardSet[], day: string): number =>
  */
 export const reviewQueue = (sets: CardSet[], now: Date, load: DailyLoad = DEFAULT_LOAD): CardSet[] => {
   const live = sets.filter((set) => set.cues.length > 0);
-  const byDue = (a: CardSet, b: CardSet) => a.schedule.due.localeCompare(b.schedule.due);
+  const byDue = (a: CardSet, b: CardSet) => compareIso(a.schedule.due, b.schedule.due);
   const learning = live.filter((set) => inLearning(set.schedule) && isDue(set.schedule, now)).sort(byDue);
   const today = studyDay(now);
   const due = live
@@ -199,7 +202,7 @@ export const reviewQueue = (sets: CardSet[], now: Date, load: DailyLoad = DEFAUL
   const introduced = sets.filter((set) => set.introducedOn === today).length;
   const fresh = live
     .filter((set) => set.schedule.state === "new")
-    .sort((a, b) => a.createdAt.localeCompare(b.createdAt))
+    .sort((a, b) => compareIso(a.createdAt, b.createdAt))
     .slice(0, Math.max(0, load.newPerDay - introduced));
   return [...learning, ...due, ...fresh];
 };

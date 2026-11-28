@@ -4,6 +4,7 @@ import type { ChapterQuiz, QuizQuestion } from "./quiz";
 import { askable } from "./sitting";
 import { newSchedule, replaySchedule } from "./schedule";
 import type { AnswerType, BookState, CardSet, Cue, Schedule } from "./types";
+import { compareIso } from "./time";
 
 /*
  * The item bank. Every prompt the reader is brought back to is an item: a `Cue` with an answer type, in the set
@@ -115,7 +116,7 @@ export const bankQuizzes = (state: Banked): Pick<Banked, "cardSets" | "banked"> 
     }
   }
   for (const [set, answers] of answered) {
-    const sorted = answers.sort((a, b) => a.at.localeCompare(b.at));
+    const sorted = answers.sort((a, b) => compareIso(a.at, b.at));
     const replayed = replaySchedule(sorted);
     if (replayed) set.schedule = settled(replayed);
   }
