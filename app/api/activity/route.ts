@@ -11,7 +11,7 @@ export async function POST(request: Request) {
   try {
     await runTool(logActivity, await readBody(request), { caller: "app", now: new Date() });
   } catch (error) {
-    if (error instanceof ToolError) return Response.json({ error: "Expected { bookId, kind, seconds }." }, { status: 400 });
+    if (error instanceof ToolError) return Response.json({ error: error.message || "Expected { bookId, kind, seconds }." }, { status: 400 });
     throw error;
   }
   return new Response(null, { status: 204 });

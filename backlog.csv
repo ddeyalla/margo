@@ -1,0 +1,3 @@
+id,added,area,title,detail,measure,current,target,evidence,status
+B1,2026-11-29,performance,Reduce total memory footprint,"The glance worker (claude CLI) uses about 274 MB. The GPU process is large. Renderer RSS readings are noisy, so use footprint and JS heap to judge.",mem.total_footprint_mb,526 MB,<= 300 MB,measured (docs/perf/results.csv at 7462438),open
+B2,2026-11-29,performance,Reduce first-load JS on the book notes and plan pages,"The notes page loads highlight in its first load. The plan page loads the markdown stack. The book page has no heavy library left but is still above the target.",bundle.*.first_load_gz_kb,"book 282 KB, notes 349 KB, plan 214 KB",<= 170 KB each,measured (docs/perf/results.csv at 7462438),open

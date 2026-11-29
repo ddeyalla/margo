@@ -45,7 +45,11 @@ const subscribe = (onChange: () => void) => {
 const parseSaved = (raw: string | null): Running | null => {
   try {
     const value = JSON.parse(raw ?? "null") as Running | null;
-    return value?.phase === "running" && typeof value.endsAt === "number" && typeof value.minutes === "number"
+    return value?.phase === "running" &&
+      Number.isFinite(value.endsAt) &&
+      Number.isFinite(value.minutes) &&
+      value.minutes > 0 &&
+      value.endsAt > 0
       ? { phase: "running", minutes: value.minutes, endsAt: value.endsAt, panelWasOpen: value.panelWasOpen === true }
       : null;
   } catch {

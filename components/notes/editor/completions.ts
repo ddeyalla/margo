@@ -34,12 +34,20 @@ const COMMANDS: (Completion & { keywords: string })[] = [
   { label: "Embed a highlight", detail: "![[", keywords: "quote passage book block", apply: insert("![[", "", true) },
 ];
 
+/** What may come before a "/" for it to count as the start of a line: nothing, or a list, task or quote marker. */
+export const LINE_START = /^\s*(?:(?:[-*>]|\d+\.)\s+(?:\[[ xX]\]\s+)?)*$/;
+
+const INLINE = new Set(["Link to a note", "Embed a highlight"]);
+
 const commands = (context: CompletionContext): CompletionResult | null => {
   const typed = context.matchBefore(/(?:^|\s)\/[\w ]{0,20}$/);
   if (!typed) return null;
   const from = typed.from + (typed.text.startsWith("/") ? 0 : 1);
   const query = context.state.sliceDoc(from + 1, context.pos).toLowerCase().trim();
-  const options = COMMANDS.filter((c) => !query || `${c.label} ${c.keywords}`.toLowerCase().includes(query));
+  /* Block commands make sense only at the start of a line, also after a list or quote marker. After other text, only the inline links stay. */
+  const lineStart = context.state.doc.lineAt(from);
+  const startsLine = LINE_START.test(context.state.sliceDoc(lineStart.from, from));
+  const options = COMMANDS.filter((c) => (startsLine || INLINE.has(c.label)) && (!query || `${c.label} ${c.keywords}`.toLowerCase().includes(query)));
   if (!options.length) return null;
   return { from, to: context.pos, options, filter: false };
 };

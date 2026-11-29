@@ -96,9 +96,16 @@ function Turn({
   }, [stage]);
 
   /* Leaving saves what is written; the thread keeps it for next time. */
-  const leave = useEffectEvent(() => {
+  const unsaved = useRef(false);
+  const leave = useEffectEvent(async () => {
     request.current?.abort();
-    if (draft !== study.draft) void send({ op: "draft", threadId: thread.id, draft: draft.slice(0, MAX_ANSWER) });
+    if (draft !== study.draft && !unsaved.current) {
+      /* The sheet stays open until the draft is saved. If it can't be, the words are still here and the error shows; leaving again goes anyway. */
+      if (!(await send({ op: "draft", threadId: thread.id, draft: draft.slice(0, MAX_ANSWER) }))) {
+        unsaved.current = true;
+        return;
+      }
+    }
     onClose();
   });
   useEffect(() => {
@@ -277,6 +284,7 @@ export function GoDeeperSheet({
       heading={<span className="min-w-0 truncate text-label text-fog">Go deeper{place ? ` · ${place}` : ""}</span>}
       closeLabel="Save and close (Escape)"
       veiled={answering && !error}
+      onEscape={leave}
       onClose={leave}
     >
       {thread ? (

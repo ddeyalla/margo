@@ -42,7 +42,18 @@ async function Knowledge({ params }: Pick<PageProps<"/book/[bookId]/knowledge">,
   const found = await findBook(bookId).catch(() => null);
   if (!found) notFound();
   const { book } = found;
-  const [state, log] = await Promise.all([readBookState(book.id).catch(() => null), readLedger()]);
+  /* A ledger that can not be read (disk error, no access) must not turn the page into a 500. The file is left as it is. */
+  const [state, loaded] = await Promise.all([readBookState(book.id).catch(() => null), readLedger().catch((error: unknown) => error)]);
+  if (loaded instanceof Error || !Array.isArray(loaded)) {
+    console.error("Knowledge page: the ledger could not be read.", loaded);
+    return (
+      <EmptyState
+        title="The ledger could not be read"
+        body="Margo could not open the file that holds what you know. Nothing was changed. Check that the data folder is reachable, then reload."
+      />
+    );
+  }
+  const log = loaded;
   const items = ledgerItems(log.filter((event) => event.bookId === book.id), new Date());
   const chapters = chapterCounts(items);
   const sum = totals(chapters);

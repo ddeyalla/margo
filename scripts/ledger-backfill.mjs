@@ -7,9 +7,15 @@
 const { loadApp } = await import("./load-app.mjs");
 const { backfillLedger, ledgerFile } = await loadApp("lib/server/ledger.ts");
 
-const dryRun = process.argv.includes("--dry-run");
+const args = process.argv.slice(2);
+const unknown = args.filter((arg) => arg !== "--dry-run");
+if (unknown.length) {
+  console.error(`Unknown argument: ${unknown.join(" ")}. The only option is --dry-run.`);
+  process.exit(2);
+}
+const dryRun = args.includes("--dry-run");
 const { books, found, added, bySource, byStrength } = await backfillLedger(undefined, { dryRun });
 console.log(`${ledgerFile()}: read ${books} book file${books === 1 ? "" : "s"}, found ${found} event${found === 1 ? "" : "s"}, ${dryRun ? "would add" : "added"} ${added}.`);
 console.log("by event type:", JSON.stringify(bySource));
 console.log("by evidence strength:", JSON.stringify(byStrength));
-process.exit(0);
+process.stdout.write("", () => process.exit(0));

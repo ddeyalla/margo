@@ -133,7 +133,7 @@ describe("listMissing", () => {
       format: "pdf",
       relPath: "a/first.pdf",
       sizeBytes: "first book bytes".length,
-      saved: { highlights: 2, notes: 0, cardSets: 0, threads: 1, hasPosition: false },
+      saved: { highlights: 2, notes: 0, cardSets: 0, quizzes: 0, threads: 1, hasPosition: false },
     });
     expect(lost?.missingSince).toEqual(expect.any(Number));
     expect(missing.find((book) => book.id === stray)).toMatchObject({ relPath: "old/place.pdf", missingSince: null, sizeBytes: null });

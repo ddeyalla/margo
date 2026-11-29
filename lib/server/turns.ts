@@ -40,7 +40,7 @@ const readBoard = async (value: unknown, bookId: BookId, dataDir: string): Promi
  */
 const userMessage = async (body: Record<string, unknown>, book: { id: BookId; format: BookFormat }, dataDir: string): Promise<ChatMessage | string> => {
   const quotes = parseQuotes(body.quotes, book.format, MAX_QUOTES_PER_MESSAGE);
-  if (!quotes) return `Quote up to ${MAX_QUOTES_PER_MESSAGE} passages of this book in a message.`;
+  if (!quotes) return `Quote up to ${MAX_QUOTES_PER_MESSAGE} passages of this book in a message. Each quote must be a non-empty passage in the right format.`;
   const attachments = await readAttachments(body.attachments, book.id, dataDir);
   if (typeof attachments === "string") return attachments;
   const board = await readBoard(body.board, book.id, dataDir);
@@ -48,7 +48,12 @@ const userMessage = async (body: Record<string, unknown>, book: { id: BookId; fo
   const text = typeof body.text === "string" ? body.text.trim() : "";
   if (text.length > MAX_MESSAGE) return "This message is too long.";
   if (!text && !attachments.length && !quotes.length) return "Write a message or attach an image.";
-  const fallback = attachments.length ? imageMessage(attachments.length) : quoteMessage(quotes.length);
+  const fallback =
+    attachments.length && quotes.length
+      ? `${imageMessage(attachments.length)} ${quoteMessage(quotes.length)}`
+      : attachments.length
+        ? imageMessage(attachments.length)
+        : quoteMessage(quotes.length);
   const message: ChatMessage = { role: "user", content: text || fallback, createdAt: new Date().toISOString() };
   if (attachments.length) message.attachments = attachments;
   if (quotes.length) message.quotes = quotes;
@@ -114,6 +119,8 @@ export interface OpenTurn {
   thread: Thread;
   /** Saves a summary of the thread's earlier turns, before the answer. The messages themselves are untouched. */
   compact(compaction: Compaction): Promise<Thread>;
+  /** Keeps what a failed summary used when the thread has no summary to keep it with. */
+  noteSummaryUsage(usage: TurnUsage): Promise<void>;
   close(answer: TurnAnswer): Promise<Thread>;
 }
 
@@ -146,7 +153,14 @@ const threadForTurn = (state: BookState, request: TurnRequest, provider: Provide
 
 /** Appends the tutor's answer to the stored thread. An answer with no text saves nothing. */
 const saveAnswer = async (bookId: BookId, thread: Thread, answer: TurnAnswer, dataDir: string): Promise<Thread> => {
-  if (!answer.text.trim()) return thread;
+  if (!answer.text.trim()) {
+    /* Nothing to save, but the thread may have been summarized since this turn opened: give back the stored one. */
+    const stored = await readBookState(bookId, dataDir).then(
+      (state) => state.threads.find((t) => t.id === thread.id),
+      () => undefined,
+    );
+    return stored ?? thread;
+  }
   const reply: ChatMessage = { role: "assistant", content: answer.text, createdAt: new Date().toISOString() };
   if (answer.partial) reply.partial = true;
   if (answer.usage) reply.usage = answer.usage;
@@ -192,6 +206,13 @@ export const openTurn = async (
           dataDir,
         );
         return state.threads.find((t) => t.id === thread.id) ?? thread;
+      },
+      noteSummaryUsage: async (usage) => {
+        await updateBookState(
+          bookId,
+          (current) => ({ ...current, threads: current.threads.map((t) => (t.id === thread.id ? { ...t, summaryUsage: [...(t.summaryUsage ?? []), usage] } : t)) }),
+          dataDir,
+        );
       },
       close: (answer) => saveAnswer(bookId, thread, answer, dataDir).finally(release),
     };

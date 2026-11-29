@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useChapter, type PlaceStore } from "@/components/book/place";
+import { useStore } from "@/components/ui/store";
 import type { TocEntry } from "@/components/reader/types";
 import type { CourseContext } from "@/lib/shared/courses";
 import { chapterOf, chapterSpan, isPassed, leftChapter, stepKey, stepStates, type ChapterQuiz, type QuizSkip, type StepState } from "@/lib/shared/quiz";
@@ -27,6 +28,9 @@ const MIN_READ_MS = 20_000;
 
 const request = (bookId: BookId, body: unknown, signal?: AbortSignal) =>
   fetch(`/api/books/${bookId}/quizzes`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body), signal });
+
+/** The book fraction from which the reader counts as at the end of the book. The last chapter has no entry after it. */
+const END_FRACTION = 0.99;
 
 const post = async (bookId: BookId, body: unknown): Promise<Jobs> => {
   const response = await request(bookId, body);
@@ -79,10 +83,26 @@ export function useQuizzes({
     });
   }, [courses, jobs.quizzes, bookId]);
 
+  /* Counts the changes this page sent. A read that began before the latest one is stale and is dropped. */
+  const sent = useRef(0);
+  /* Bumped when a look for a written quiz fails, so the next look is scheduled. */
+  const [retry, setRetry] = useState(0);
+
+  /* The order the sends began in, and the newest one whose answer is shown. An older answer never replaces a newer one. */
+  const began = useRef(0);
+  const shownSend = useRef(0);
+
   const send = useCallback(
     async (body: unknown, failure: string) => {
+      sent.current += 1;
+      const mine = ++began.current;
       try {
-        setJobs(await post(bookId, body));
+        const next = await post(bookId, body);
+        sent.current += 1;
+        if (mine > shownSend.current) {
+          shownSend.current = mine;
+          setJobs(next);
+        }
         return true;
       } catch (problem) {
         setError(problem instanceof Error ? problem.message : failure);
@@ -94,7 +114,10 @@ export function useQuizzes({
 
   const write = useCallback(
     async (chapter: string) => {
-      if (!provider) return;
+      if (!provider) {
+        setError("No tutor is available to write the quiz.");
+        return;
+      }
       setError(null);
       const labels = (toc && chapterSpan(toc, chapter)?.labels) ?? [chapter];
       await send({ op: "write", chapter, labels, provider }, "The quiz couldn't be started.");
@@ -103,10 +126,23 @@ export function useQuizzes({
   );
 
   /** Saves a finished test or retest. */
-  const submit = useCallback((sitting: SittingRecord) => send({ op: "attempt", ...sitting }, "The attempt couldn't be saved."), [send]);
+  const submit = useCallback(
+    (sitting: SittingRecord) => {
+      setError(null);
+      return send({ op: "attempt", ...sitting }, "The attempt couldn't be saved.");
+    },
+    [send],
+  );
 
   /** Remembers that the reader passed over a chapter's quiz, or the retest of one test, so its notice stays away. */
-  const skip = useCallback((chapter: string, retestOf?: string) => void send({ op: "skip", chapter, retestOf }, "That couldn't be saved."), [send]);
+  const skip = useCallback(
+    (chapter: string, retestOf?: string) => {
+      /* An error from an earlier action is not about this one. */
+      setError(null);
+      void send({ op: "skip", chapter, retestOf }, "That couldn't be saved.");
+    },
+    [send],
+  );
 
   /** Grades a written answer to one question. Resolves to the graded turn, to why it couldn't be graded, or to null when `signal` stopped it. */
   const grade = useCallback(
@@ -122,19 +158,55 @@ export function useQuizzes({
     [bookId, provider],
   );
 
+  /* Once on opening, look for a quiz that is still being written, as after a reload. */
+  useEffect(() => {
+    const abort = new AbortController();
+    const began = sent.current;
+    void (async () => {
+      try {
+        const response = await fetch(`/api/books/${bookId}/quizzes`, { cache: "no-store", signal: abort.signal });
+        if (!response.ok) return;
+        const next = (await response.json()) as Jobs;
+        if (!abort.signal.aborted && sent.current === began) setJobs(next);
+      } catch {
+        /* The poll below takes over when a quiz is being written. */
+      }
+    })();
+    return () => abort.abort();
+  }, [bookId]);
+
   /* While a quiz is being written, look for it now and then; it never blocks anything. */
   useEffect(() => {
     if (!jobs.writing.length) return;
+    const abort = new AbortController();
     const timer = setTimeout(async () => {
-      const response = await fetch(`/api/books/${bookId}/quizzes`, { cache: "no-store" }).catch(() => null);
-      if (response?.ok) setJobs((await response.json()) as Jobs);
+      const began = sent.current;
+      try {
+        const response = await fetch(`/api/books/${bookId}/quizzes`, { cache: "no-store", signal: abort.signal });
+        if (!response.ok) throw new Error(`Looking for the quiz failed with ${response.status}.`);
+        const next = (await response.json()) as Jobs;
+        /* A change sent since this look began is newer than it, so this look must not undo it. */
+        if (abort.signal.aborted) return;
+        if (sent.current === began) setJobs(next);
+        /* A change was sent meanwhile: its own answer may fail and leave nothing to poll again, so look again. */
+        else setRetry((n) => n + 1);
+      } catch {
+        if (!abort.signal.aborted) setRetry((n) => n + 1);
+      }
     }, POLL_MS);
-    return () => clearTimeout(timer);
-  }, [jobs, bookId]);
+    return () => {
+      clearTimeout(timer);
+      abort.abort();
+    };
+  }, [jobs, bookId, retry]);
 
   const entry = useChapter(spot);
-  const index = toc && entry ? toc.indexOf(entry) : -1;
+  const entryIndex = toc && entry ? toc.indexOf(entry) : -1;
+  /* The last chapter has no entry after it to move to, so reaching the end of the book is how it is finished. */
+  const atEnd = useStore(spot, (place) => (place?.position.fraction ?? 0) >= END_FRACTION);
+  const index = toc && entryIndex >= 0 && atEnd ? toc.length : entryIndex;
   const previous = useRef<number>(-1);
+  const endOffered = useRef(new Set<string>());
   /* The chapter of the book's own the reader is in, and since when. */
   const stay = useRef<{ chapter: string | null; since: number }>({ chapter: null, since: 0 });
   const startWriting = useRef(write);
@@ -146,10 +218,15 @@ export function useQuizzes({
     previous.current = index;
     if (!toc || index < 0) return;
     const left = stay.current;
-    const here = chapterOf(toc, index, ownChapters);
+    const here = chapterOf(toc, entryIndex, ownChapters);
     if (here !== left.chapter) stay.current = { chapter: here, since: Date.now() };
     if (before < 0 || index <= before) return;
     const offer = (chapter: string) => {
+      /* Scrolling about at the end of the book must not bring a dismissed notice back. */
+      if (index >= toc.length) {
+        if (endOffered.current.has(chapter)) return;
+        endOffered.current.add(chapter);
+      }
       setFinished(chapter);
       if (!jobs.quizzes.some((quiz) => quiz.chapter === chapter) && !jobs.writing.includes(chapter)) void startWriting.current(chapter);
     };
@@ -160,17 +237,19 @@ export function useQuizzes({
     }
     /* One of the book's own is finished by reading on into what follows it, after some time in it, and is offered
        once: not after its quiz was passed over or taken. */
-    const span = left.chapter && here !== left.chapter ? chapterSpan(toc, left.chapter) : null;
-    if (!span || !left.chapter || index < span.end || index > span.end + 1 || Date.now() - left.since < MIN_READ_MS) return;
-    if (jobs.skips.some((s) => s.chapter === left.chapter && !s.retestOf)) return;
-    if (jobs.quizzes.find((quiz) => quiz.chapter === left.chapter)?.attempts.some((attempt) => attempt.kind !== "review")) return;
-    offer(left.chapter);
+    const ending = index >= toc.length;
+    const done = ending ? stay.current : left;
+    const span = done.chapter && (ending || here !== done.chapter) ? chapterSpan(toc, done.chapter) : null;
+    if (!span || !done.chapter || index < span.end || index > span.end + 1 || Date.now() - done.since < MIN_READ_MS) return;
+    if (jobs.skips.some((s) => s.chapter === done.chapter && !s.retestOf)) return;
+    if (jobs.quizzes.find((quiz) => quiz.chapter === done.chapter)?.attempts.some((attempt) => attempt.kind !== "review")) return;
+    offer(done.chapter);
     // Only a move to another entry counts; the quizzes and jobs are read as they are then.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [index, toc, chapters, ownChapters]);
 
   /** The Course chapter being read, and the first Course that says it comes later than it should. */
-  const current = toc && index >= 0 ? chapterOf(toc, index, chapters) : null;
+  const current = toc && entryIndex >= 0 ? chapterOf(toc, entryIndex, chapters) : null;
   let gate: { course: string; step: StepState } | null = null;
   if (current) {
     for (const course of steps) {
@@ -194,7 +273,10 @@ export function useQuizzes({
     failed: jobs.failed,
     error,
     finished,
-    dismissFinished: () => setFinished(null),
+    dismissFinished: () => {
+      setFinished(null);
+      setError(null);
+    },
     /** A retest that is due, to offer when nothing was just finished. */
     retest,
     current,

@@ -33,37 +33,101 @@ const mapLimit = async <T, R>(items: readonly T[], task: (item: T) => Promise<R>
   return results;
 };
 
-interface Scanned {
-  notes: (NoteFileInfo & { file: string })[];
-  books: (BookFileInfo & { file: string })[];
+/** A file's version for the caches below: when it changed and how big it is. */
+interface Version {
+  mtimeMs: number;
+  size: number;
 }
+
+interface Scanned {
+  notes: (NoteFileInfo & { file: string } & Version)[];
+  books: (BookFileInfo & { file: string } & Version)[];
+}
+
+/* The walk of the vault lists files every time, so a change by another app shows at once. Opening and reading each
+   file is what costs, so a file is read again only when its time or size changed. A failed read is never kept. */
+const CACHE_LIMIT = 20_000;
+const TEXT_BYTES_LIMIT = 64 * 1024 * 1024;
+const versionKey = (v: Version) => `${v.mtimeMs}:${v.size}`;
+const bookIds = new Map<string, { key: string; value: string | null }>();
+/* Map keeps insertion order. A hit is moved to the end, so the first key is the least recently used. */
+const texts = new Map<string, { key: string; value: string; bytes: number }>();
+let textBytes = 0;
+
+const bookIdOf = async (file: string, version: Version): Promise<string | null> => {
+  const key = versionKey(version);
+  const hit = bookIds.get(file);
+  if (hit?.key === key) return hit.value;
+  let value: string | null;
+  try {
+    value = await fileBookId(file);
+  } catch {
+    return null;
+  }
+  if (bookIds.size >= CACHE_LIMIT) bookIds.clear();
+  bookIds.set(file, { key, value });
+  return value;
+};
+
+const rememberText = (file: string, key: string, value: string) => {
+  const old = texts.get(file);
+  if (old) {
+    textBytes -= old.bytes;
+    texts.delete(file);
+  }
+  const bytes = value.length * 2;
+  if (bytes > TEXT_BYTES_LIMIT) return;
+  texts.set(file, { key, value, bytes });
+  textBytes += bytes;
+  while (textBytes > TEXT_BYTES_LIMIT || texts.size > CACHE_LIMIT) {
+    const oldest = texts.keys().next();
+    if (oldest.done) break;
+    textBytes -= texts.get(oldest.value)?.bytes ?? 0;
+    texts.delete(oldest.value);
+  }
+};
 
 /** Every markdown file in the notes folder, split into the reader's notes and the app's per-book files. */
 const scan = async (notesDir: string): Promise<Scanned> => {
   const files = await listFolderFiles(notesDir, MARKDOWN);
   const scanned: Scanned = { notes: [], books: [] };
-  const bookIds = await mapLimit(files, ({ file }) => fileBookId(file));
-  for (const [i, { rel, file, mtimeMs }] of files.entries()) {
-    const bookId = bookIds[i];
-    if (bookId) scanned.books.push({ path: rel, title: noteTitle(rel), bookId, file });
-    else scanned.notes.push({ path: rel, title: noteTitle(rel), modifiedAt: new Date(mtimeMs).toISOString(), file });
+  const ids = await mapLimit(files, (entry) => bookIdOf(entry.file, entry));
+  for (const [i, { rel, file, mtimeMs, size }] of files.entries()) {
+    const bookId = ids[i];
+    if (bookId) scanned.books.push({ path: rel, title: noteTitle(rel), bookId, file, mtimeMs, size });
+    else scanned.notes.push({ path: rel, title: noteTitle(rel), modifiedAt: new Date(mtimeMs).toISOString(), file, mtimeMs, size });
   }
   scanned.notes.sort((a, b) => b.modifiedAt.localeCompare(a.modifiedAt) || a.path.localeCompare(b.path));
   return scanned;
 };
 
-const readText = (file: string) => readFile(file, "utf8").catch(() => "");
+/** A file's text, or "" when it can not be read. The read is skipped when the file is the version read before. */
+const readText = async (entry: { file: string } & Version): Promise<string> => {
+  const key = versionKey(entry);
+  const hit = texts.get(entry.file);
+  if (hit?.key === key) {
+    texts.delete(entry.file);
+    texts.set(entry.file, hit);
+    return hit.value;
+  }
+  try {
+    const value = await readFile(entry.file, "utf8");
+    rememberText(entry.file, key, value);
+    return value;
+  } catch {
+    return "";
+  }
+};
 
 export const listNotes = async (notesDir: string): Promise<NotesIndex> => {
   const { notes, books } = await scan(notesDir);
   const tags = new Map<string, string>();
-  for (const text of await mapLimit(notes, (note) => readText(note.file))) {
+  for (const text of await mapLimit(notes, readText)) {
     for (const tag of parseTags(text)) if (!tags.has(tag.toLowerCase())) tags.set(tag.toLowerCase(), tag);
   }
-  const strip = <T extends { file: string }>({ file, ...rest }: T) => (void file, rest);
   return {
-    notes: notes.map(strip),
-    books: books.map(strip),
+    notes: notes.map(({ path, title, modifiedAt }) => ({ path, title, modifiedAt })),
+    books: books.map(({ path, title, bookId }) => ({ path, title, bookId })),
     tags: [...tags.values()].sort((a, b) => a.localeCompare(b)),
     listedAt: new Date().toISOString(),
   };
@@ -88,11 +152,20 @@ export const backlinks = async (notesDir: string, rel: string): Promise<Backlink
   const { notes, books } = await scan(notesDir);
   const paths = [...notes, ...books].map((n) => n.path);
   const found: Backlink[] = [];
-  const texts = await mapLimit(notes, (note) => (note.path === rel ? Promise.resolve("") : readText(note.file)));
+  const noteTexts = await mapLimit(notes, (note) => (note.path === rel ? Promise.resolve("") : readText(note)));
+  /* A link can only name this note when its last part is this note's name. Links that can not are never resolved. */
+  const lastPart = (value: string) => (value.normalize("NFC").toLowerCase().replace(/\.md$/, "").split("/").pop() ?? "");
+  const wanted = lastPart(rel);
+  const resolved = new Map<string, string | null>();
+  const resolve = (target: string, from: string) => {
+    const key = `${from.split("/").slice(0, -1).join("/")}\u0000${target}`;
+    if (!resolved.has(key)) resolved.set(key, resolveWikiLink(target, from, paths));
+    return resolved.get(key) ?? null;
+  };
   for (const [i, note] of notes.entries()) {
     if (note.path === rel) continue;
-    const text = texts[i];
-    const link = parseWikiLinks(text).find((l) => resolveWikiLink(l.target, note.path, paths) === rel);
+    const text = noteTexts[i];
+    const link = parseWikiLinks(text).find((l) => lastPart(l.target) === wanted && resolve(l.target, note.path) === rel);
     if (!link) continue;
     const start = text.lastIndexOf("\n", link.from) + 1;
     const end = text.indexOf("\n", link.to);
@@ -147,11 +220,20 @@ const pick = (text: string, subpath: string | null): string | null => {
   if (!subpath) return text;
   if (subpath.startsWith("^")) return findBlock(text, subpath.slice(1));
   const lines = text.split(/\r?\n/);
+  /* A "#" line inside a fenced code block is code, not a heading. */
+  const fenced = new Set<number>();
+  let fence: string | null = null;
+  for (const [i, line] of lines.entries()) {
+    const mark = line.match(/^\s{0,3}(`{3,}|~{3,})/)?.[1];
+    if (fence === null && mark) fence = mark[0];
+    else if (fence !== null && mark && mark[0] === fence) fence = null;
+    if (fence !== null) fenced.add(i);
+  }
   const wanted = subpath.trim().toLowerCase();
-  const start = lines.findIndex((line) => /^#{1,6}\s/.test(line) && line.replace(/^#+\s*/, "").trim().toLowerCase() === wanted);
+  const start = lines.findIndex((line, i) => !fenced.has(i) && /^#{1,6}\s/.test(line) && line.replace(/^#+\s*/, "").trim().toLowerCase() === wanted);
   if (start === -1) return null;
   const level = (lines[start].match(/^#+/) ?? [""])[0].length;
-  const end = lines.findIndex((line, i) => i > start && new RegExp(`^#{1,${level}}\\s`).test(line));
+  const end = lines.findIndex((line, i) => i > start && !fenced.has(i) && new RegExp(`^#{1,${level}}\\s`).test(line));
   return lines.slice(start + 1, end === -1 ? undefined : end).join("\n").trim();
 };
 
@@ -162,7 +244,7 @@ export const readEmbed = async (notesDir: string, target: string, subpath: strin
   const rel = resolveWikiLink(target, from, all.map((n) => n.path));
   const hit = all.find((n) => n.path === rel);
   if (!hit) return null;
-  const text = pick(await readText(hit.file), subpath);
+  const text = pick(await readText(hit), subpath);
   if (text === null) return null;
   return { path: hit.path, text: text.slice(0, 20_000), bookId: "bookId" in hit ? hit.bookId : null };
 };
@@ -172,9 +254,14 @@ export const listHighlightBlocks = async (notesDir: string): Promise<HighlightBl
   const { notes, books } = await scan(notesDir);
   const paths = [...notes, ...books].map((n) => n.path);
   const blocks: HighlightBlock[] = [];
+  const titleCounts = new Map<string, number>();
+  for (const p of paths) {
+    const key = noteTitle(p).toLowerCase();
+    titleCounts.set(key, (titleCounts.get(key) ?? 0) + 1);
+  }
   for (const book of books) {
-    const text = await readText(book.file);
-    const target = paths.filter((p) => noteTitle(p).toLowerCase() === book.title.toLowerCase()).length > 1 ? book.path.replace(/\.md$/, "") : book.title;
+    const text = await readText(book);
+    const target = (titleCounts.get(book.title.toLowerCase()) ?? 0) > 1 ? book.path.replace(/\.md$/, "") : book.title;
     for (const [, id] of withoutCode(text).matchAll(/ \^(h-[0-9a-f]{8})\s*$/gm)) {
       const quote = findBlock(text, id);
       if (quote) blocks.push({ target: `${target}#^${id}`, bookTitle: book.title, quote: quote.slice(0, 400) });
@@ -222,12 +309,23 @@ export const attachmentFolder = (setting: string | null, from: string): string =
 const stamp = (at: Date) =>
   `${at.getFullYear()}${[at.getMonth() + 1, at.getDate(), at.getHours(), at.getMinutes(), at.getSeconds()].map((n) => String(n).padStart(2, "0")).join("")}`;
 
+/** The image type the first bytes show, or null. Only the four kinds that can be pasted. */
+const imageType = (bytes: Uint8Array): string | null => {
+  const at = (offset: number, ...values: number[]) => values.every((value, i) => bytes[offset + i] === value);
+  if (at(0, 0x89, 0x50, 0x4e, 0x47)) return "image/png";
+  if (at(0, 0xff, 0xd8, 0xff)) return "image/jpeg";
+  if (at(0, 0x47, 0x49, 0x46, 0x38)) return "image/gif";
+  if (at(0, 0x52, 0x49, 0x46, 0x46) && at(8, 0x57, 0x45, 0x42, 0x50)) return "image/webp";
+  return null;
+};
+
 export const IMAGE_MAX_BYTES = 20 * 1024 * 1024;
 
 /** Saves a pasted image and answers with the link to put in the note. */
 export const saveImage = async (notesDir: string, from: unknown, mediaType: string, bytes: Uint8Array, at = new Date()): Promise<{ path: string; link: string }> => {
   const ext = Object.entries(IMAGES).find(([, type]) => type === mediaType)?.[0];
   if (!ext) throw new NotesPathError("Only PNG, JPEG, GIF and WebP images can be pasted.");
+  if (imageType(bytes) !== mediaType) throw new NotesPathError("The file is not the kind of image it says it is.");
   const { rel: note } = await resolveInside(notesDir, from, MARKDOWN);
   const settings = await vaultLinkSettings(notesDir);
   const folder = attachmentFolder(settings.attachmentFolderPath, note);
@@ -235,18 +333,19 @@ export const saveImage = async (notesDir: string, from: unknown, mediaType: stri
   const { file } = await resolveInside(notesDir, folder ? `${folder}/${name}${ext}` : `${name}${ext}`, IMAGE_EXTENSIONS);
   const rel = await relOf(notesDir, await createUnique(path.dirname(file), name, ext, bytes));
   const fileName = rel.split("/").pop()!;
-  const link = settings.useMarkdownLinks ? `![](${encodeURI(rel)})` : `![[${fileName}]]`;
+  const link = settings.useMarkdownLinks ? `![](${rel.split("/").map(encodeURIComponent).join("/")})` : `![[${fileName}]]`;
   return { path: rel, link };
 };
 
 /** An image in the notes folder by its link target from the note at `from`, or by its path. */
 export const readImage = async (notesDir: string, target: string, from: string): Promise<{ bytes: Buffer; mediaType: string } | null> => {
   const images = await listFolderFiles(notesDir, IMAGE_EXTENSIONS);
-  let name: string;
+  /* A link such as "100% done.png" is not valid percent-encoding. It is then the file name as written. */
+  let name = target;
   try {
     name = decodeURI(target);
   } catch {
-    return null;
+    name = target;
   }
   const rel = resolveWikiLink(name, from, images.map((i) => i.rel));
   if (!rel) return null;

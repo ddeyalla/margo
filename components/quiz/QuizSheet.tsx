@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useEffectEvent, useRef, useState } from "react";
+import { createContext, useContext, useEffect, useEffectEvent, useRef, useState } from "react";
 import { Check, RotateCcw } from "lucide-react";
 import { SignalSummary, StanceInput } from "@/components/cards/Stance";
 import { Markdown } from "@/components/chat/Markdown";
@@ -18,17 +18,22 @@ import type { QuizzesApi } from "./useQuizzes";
 
 const keepsKeys = (target: EventTarget | null) => isTextEntry(target) && !(target instanceof HTMLInputElement && target.type === "range");
 
+/** False while a review covers the quiz. The quiz keeps its state then, and its keys must do nothing. */
+const ShownContext = createContext(true);
+
 /** Plain key presses anywhere in the sheet, except while typing. */
 const usePlainKeys = (handle: (event: KeyboardEvent) => void) => {
   const onKey = useEffectEvent(handle);
+  const shown = useContext(ShownContext);
   useEffect(() => {
+    if (!shown) return;
     const listener = (event: KeyboardEvent) => {
       if (event.metaKey || event.ctrlKey || event.altKey || keepsKeys(event.target)) return;
       onKey(event);
     };
     window.addEventListener("keydown", listener);
     return () => window.removeEventListener("keydown", listener);
-  }, []);
+  }, [shown]);
 };
 
 /** The stored answer and its place in the chapter, and the reader's own mark on how they did. */
@@ -73,6 +78,8 @@ function Recall({ question, onMark, onJump }: { question: QuizQuestion; onMark(a
   };
   usePlainKeys((event) => {
     if (revealed || (event.key !== " " && event.key !== "Enter")) return;
+    /* Enter or Space on a focused button or link is that control's own press. */
+    if (event.target instanceof Element && event.target.closest("button, a")) return;
     event.preventDefault();
     reveal();
   });
@@ -178,7 +185,16 @@ function Explain({
           {grading ? <Spinner /> : null}
           {grading ? "Checking…" : "Check"} {grading ? null : <Kbd>Enter</Kbd>}
         </Button>
-        <Button size="md" variant="ghost" disabled={grading} onClick={() => setUngraded("Not graded: this one is yours to mark.")}>
+        <Button
+          size="md"
+          variant="ghost"
+          onClick={() => {
+            /* A grader that hangs must not block the reader: stop it and let the reader mark. */
+            request.current?.abort();
+            setGrading(false);
+            setUngraded("Not graded: this one is yours to mark.");
+          }}
+        >
           Just show me
         </Button>
       </div>
@@ -191,11 +207,14 @@ function Result({
   sitting,
   gated,
   retest,
+  saved,
   onRetake,
   onClose,
   onJump,
 }: {
   sitting: Sitting;
+  /** Whether the result is still being saved, or could not be saved. Null once it is saved. */
+  saved: "saving" | "failed" | null;
   /** A Course reads the chapter, so the mark decides whether the next one opens. */
   gated: boolean;
   retest: boolean;
@@ -209,12 +228,12 @@ function Result({
   const need = passMark(answers.length);
   const passed = right >= need;
   const missed = answers.filter((a) => !a.correct).flatMap((a) => questionOf(a.questionId) ?? []);
-  const comesBack = missed.length && !retest ? " What you missed comes back as a short retest tomorrow." : "";
+  const comesBack = missed.length && !retest ? " What you missed comes back as a short retest on a later day." : "";
   return (
     <div className="flex w-full max-w-[560px] flex-col gap-5">
       <div className="flex flex-col gap-1">
         <p className="text-headline font-medium text-paper">
-          {retest || !gated ? `${right} of ${answers.length} right.` : passed ? "Passed. The chapter is done." : "Not passed yet."}
+          {retest || !gated ? `${right} of ${answers.length} right.` : passed ? (saved ? "Passed, once the result is saved." : "Passed. The chapter is done.") : "Not passed yet."}
         </p>
         <p className="text-label text-dim tabular-nums">
           {retest
@@ -277,20 +296,33 @@ function Taking({
   const [sitting, setSitting] = useState(() => startSitting(items));
   const [saved, setSaved] = useState<"saving" | "failed" | null>(null);
 
+  /** Saves the finished test. The answers stay on the screen when it fails, so the reader can send them again. */
+  const save = async (done: Sitting) => {
+    setSaved("saving");
+    const kept = await quizzes.submit({ chapter, kind: retestOf ? "retest" : "test", answers: done.answers, asked: items.map((item) => item.question.id), ...(retestOf ? { retestOf } : {}) });
+    setSaved(kept ? null : "failed");
+  };
+
   const mark = async (answer: QuizAnswer) => {
     const next = answerSitting(sitting, answer);
     setSitting(next);
-    if (!sittingDone(next)) return;
-    setSaved("saving");
-    const kept = await quizzes.submit({ chapter, kind: retestOf ? "retest" : "test", answers: next.answers, ...(retestOf ? { retestOf } : {}) });
-    setSaved(kept ? null : "failed");
+    if (sittingDone(next)) await save(next);
   };
 
   if (sittingDone(sitting)) {
     return (
       <div className="flex w-full max-w-[560px] flex-col gap-3">
-        {saved === "saving" ? <Spinner /> : saved === "failed" ? <p role="alert" className="text-label text-danger">This result wasn’t saved. {quizzes.error}</p> : null}
-        <Result sitting={sitting} gated={quizzes.gated(chapter)} retest={!!retestOf} onRetake={onRetake} onClose={onClose} onJump={onJump} />
+        {saved === "saving" ? (
+          <Spinner />
+        ) : saved === "failed" ? (
+          <div role="alert" className="flex flex-wrap items-center gap-2 text-label text-danger">
+            <span>This result wasn’t saved. {quizzes.error}</span>
+            <Button size="sm" variant="outline" onClick={() => void save(sitting)}>
+              Try saving again
+            </Button>
+          </div>
+        ) : null}
+        <Result sitting={sitting} gated={quizzes.gated(chapter)} retest={!!retestOf} saved={saved} onRetake={onRetake} onClose={onClose} onJump={onJump} />
       </div>
     );
   }
@@ -334,6 +366,7 @@ export function QuizSheet({
   toc,
   provider,
   unavailable,
+  shown = true,
   onClose,
   onJump,
 }: {
@@ -344,6 +377,8 @@ export function QuizSheet({
   toc: TocEntry[] | null;
   provider: ProviderId | null;
   unavailable: string | null;
+  /** Off while a review is open: the quiz stays mounted with its answers, but is not on the top layer. */
+  shown?: boolean;
   onClose(): void;
   onJump(anchor: Anchor): void;
 }) {
@@ -380,8 +415,10 @@ export function QuizSheet({
       /* A test part-way through lives only in this modal, so a stray click outside must not end it. */
       lightDismiss={false}
       typingKeepsEscape
+      shown={shown}
       onClose={onClose}
     >
+      <ShownContext value={shown}>
         {quiz ? (
           <Taking
             key={round}
@@ -417,6 +454,7 @@ export function QuizSheet({
             </div>
           </div>
         )}
+      </ShownContext>
     </BookModal>
   );
 }

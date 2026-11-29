@@ -4,7 +4,7 @@ import "@excalidraw/excalidraw/index.css";
 import { CaptureUpdateAction, Excalidraw, exportToBlob, hashElementsVersion, MainMenu, serializeAsJSON } from "@excalidraw/excalidraw";
 import type { ExcalidrawElement } from "@excalidraw/excalidraw/element/types";
 import type { AppState, BinaryFiles, ExcalidrawImperativeAPI, ExcalidrawInitialDataState } from "@excalidraw/excalidraw/types";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useInsertionEffect, useMemo, useRef, useState } from "react";
 import { ArrowLeftRight, Check, ChevronDown, ChevronLeft, Eye, PanelLeftClose, PanelLeftOpen, PanelRightClose, PanelRightOpen, RotateCcw, X } from "lucide-react";
 import { Button, IconButton, Divider, PaneHeader, Spinner } from "@/components/ui";
 import { compactScene, diagramOps, isSuggestion, type BoardCheck, type BoardOp, type BoardReview, type OpenedBoard } from "@/lib/shared/boards";
@@ -188,6 +188,7 @@ export default function Whiteboard(props: WhiteboardProps) {
         hash.current = board.file?.hash ?? null;
         savedVersion.current = null;
         latest.current = null;
+        scanned.current = null;
         conflicted.current = false;
         setPath(board.file ? board.board.path : null);
         setSave({ state: "saved" });
@@ -277,14 +278,32 @@ export default function Whiteboard(props: WhiteboardProps) {
     [bookId, boardId],
   );
 
+  /** What the last change report held, so a report that changes nothing, such as a pan or a zoom, costs almost nothing. */
+  const scanned = useRef<{ key: string; files: BinaryFiles; list: Suggestion[]; undecided: ExcalidrawElement[]; version: string } | null>(null);
+  const scan = (elements: readonly ExcalidrawElement[], appState: AppState, files: BinaryFiles) => {
+    /* The key covers every part of the drawing a save or a suggestion depends on. It is a sum, not a scan of each element. */
+    const key = [hashElementsVersion(elements), appState.viewBackgroundColor, appState.gridSize ?? "", appState.gridStep ?? "", appState.gridModeEnabled ? "grid" : "", Object.keys(files).length].join(":");
+    const last = scanned.current;
+    if (last && last.key === key && last.files === files) return last;
+    const live = elements.filter((element) => !element.isDeleted);
+    const next = {
+      key,
+      files,
+      list: pendingSuggestions(elements),
+      undecided: live.filter((element) => isSuggestion(element)),
+      version: drawingVersion(readerElements(live), appState, files),
+    };
+    scanned.current = next;
+    return next;
+  };
+
   const onChange = (elements: readonly ExcalidrawElement[], appState: AppState, files: BinaryFiles) => {
-    const list = pendingSuggestions(elements);
-    if (mode === "board" && savedVersion.current !== null) undecided.current = elements.filter((element) => !element.isDeleted && isSuggestion(element));
+    const { list, undecided: unresolved, version } = scan(elements, appState, files);
+    if (mode === "board" && savedVersion.current !== null) undecided.current = unresolved;
     setPending((current) => (pendingKey(current) === pendingKey(list) ? current : list));
     /* After a conflict the canvas is read-only until the reader opens the file's version, so nothing drawn is dropped. */
     if (mode !== "board" || conflicted.current) return;
     latest.current = { elements, appState, files };
-    const version = latestVersion()!;
     if (savedVersion.current === null) {
       savedVersion.current = version;
       /* Suggestions left undecided when this board last closed come back with it. */
@@ -494,17 +513,20 @@ export default function Whiteboard(props: WhiteboardProps) {
    */
   const discard = useRef(false);
   const leaving = useRef<(() => Promise<boolean>) | null>(null);
-  leaving.current = async () => {
-    if (discard.current) abandoned.current = true;
-    else if (!(await flush())) {
-      setStuck((current) => current ?? "close");
-      return false;
-    }
-    discard.current = false;
-    setStuck(null);
-    if (modeRef.current === "recall") onRecall(false);
-    return true;
-  };
+  /* Set after each render, not during it. */
+  useInsertionEffect(() => {
+    leaving.current = async () => {
+      if (discard.current) abandoned.current = true;
+      else if (!(await flush())) {
+        setStuck((current) => current ?? "close");
+        return false;
+      }
+      discard.current = false;
+      setStuck(null);
+      if (modeRef.current === "recall") onRecall(false);
+      return true;
+    };
+  });
   useEffect(() => {
     guard(() => leaving.current!());
     return () => guard(null);
@@ -532,6 +554,8 @@ export default function Whiteboard(props: WhiteboardProps) {
   const askBlocked = !provider ? (unavailable ?? "No tutor is available.") : null;
   /* The side opens only when the tutor has something to show there. */
   const railShown = mode === "recall" || (mode === "board" && (!!review || busy === "review"));
+  /* Read once when the canvas opens: a board with pictures is large, so it is not parsed again on each render. */
+  const opened = useMemo(() => (mode === "recall" || load.state !== "ready" ? { elements: [], scrollToContent: true } : initialData(load.board)), [mode, load]);
   const canvas = (
     <div className="board-canvas relative min-w-0 flex-1">
       {load.state === "ready" ? (
@@ -540,7 +564,7 @@ export default function Whiteboard(props: WhiteboardProps) {
           excalidrawAPI={(instance) => {
             api.current = instance;
           }}
-          initialData={mode === "recall" ? { elements: [], scrollToContent: true } : initialData(load.board)}
+          initialData={opened}
           onChange={onChange}
           viewModeEnabled={mode === "board" && save.state === "conflict" ? true : undefined}
           theme={theme}

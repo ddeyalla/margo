@@ -8,14 +8,23 @@ interface StatePatch {
   activeThreadId?: string | null;
 }
 
-/** Saves part of a book's state. `keepalive` lets the request finish while the page unloads. */
-export const patchBookState = (bookId: BookId, patch: StatePatch, keepalive = false) =>
-  fetch(`/api/books/${bookId}/state`, {
-    method: "PATCH",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify(patch),
-    keepalive,
-  }).catch(() => undefined);
+/**
+ * Sends a save that nobody waits on. It never throws. It always gives a Response: the server's own, or, when the
+ * app could not be reached, a 503 one. A caller that cares checks `ok`. A refused save is also logged.
+ */
+const patch = async (url: string, body: unknown, keepalive = false): Promise<Response> => {
+  try {
+    const response = await fetch(url, { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body), keepalive });
+    if (!response.ok) console.error(`Saving to ${url} failed with ${response.status}.`);
+    return response;
+  } catch (error) {
+    console.error(`Saving to ${url} failed: could not reach the app.`, error);
+    return new Response(null, { status: 503, statusText: "Could not reach the app." });
+  }
+};
+
+/** Saves part of a book's state. `keepalive` lets the request finish while the page unloads. Check `ok` on the result. */
+export const patchBookState = (bookId: BookId, change: StatePatch, keepalive = false) => patch(`/api/books/${bookId}/state`, change, keepalive);
 
 /** The font families installed on this Mac, sorted. */
 export const fetchFonts = async (): Promise<string[]> => {
@@ -25,13 +34,8 @@ export const fetchFonts = async (): Promise<string[]> => {
   return families;
 };
 
-/** Saves app settings the reader changed, such as the tutor, the reading mode or the page colours. */
-export const patchSettings = (change: SettingsChange) =>
-  fetch("/api/settings", {
-    method: "PATCH",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify(change),
-  }).catch(() => undefined);
+/** Saves app settings the reader changed, such as the tutor, the reading mode or the page colours. Check `ok` on the result. */
+export const patchSettings = (change: SettingsChange) => patch("/api/settings", change);
 
 /** Sends a change the server may refuse. Returns its message when it does, otherwise null. */
 const send = async (url: string, method: string, body: unknown, doing: string): Promise<string | null> => {
@@ -73,6 +77,7 @@ export const studyStep = async (bookId: BookId, step: StudyRequest, signal?: Abo
   try {
     const response = await fetch(`/api/books/${bookId}/study`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(step), signal });
     const body = (await response.json().catch(() => null)) as { thread?: StudyThread; error?: string } | null;
+    if (signal?.aborted) return null;
     if (response.ok && body?.thread) return { thread: body.thread };
     return { error: body?.error ?? `That failed with ${response.status}.` };
   } catch {

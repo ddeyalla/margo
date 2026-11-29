@@ -12,6 +12,7 @@ export async function GET(request: Request) {
     const { books, indexing } = await searchLibrary(query);
     return Response.json({ books, indexing }, { headers: { "Cache-Control": "no-store" } });
   } catch (error) {
+    console.error("Search failed", error);
     return Response.json({ error: libraryProblem(error) }, { status: 503 });
   }
 }

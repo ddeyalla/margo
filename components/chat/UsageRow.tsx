@@ -20,8 +20,11 @@ const contextLabel = (tokens: number | null, window: number | null) => {
 export function UsageRow({ thread }: { thread: Thread }) {
   const usage = useMemo(() => threadUsage(thread), [thread]);
   if (!thread.messages.some((message) => message.role === "assistant")) return null;
-  const { latest, costUsd, listPriced } = usage;
-  const cost = costUsd === null ? "Cost —" : `${formatCost(costUsd)}${listPriced ? " at API rates" : ""}`;
+  const { latest, costUsd, listPriced, summaries } = usage;
+  /* A total that leaves out answers or summaries with no price is marked, so it does not look complete. */
+  const unpriced = usage.unpriced + summaries.filter((summary) => summary.costUsd === null).length;
+  const partial = unpriced > 0 ? ` + ${unpriced} unpriced` : "";
+  const cost = costUsd === null ? "Cost —" : `${formatCost(costUsd)}${partial}${listPriced ? " at API rates" : ""}`;
 
   return (
     <Popover>
@@ -66,7 +69,10 @@ function UsageDetail({ usage }: { usage: ReturnType<typeof threadUsage> }) {
           <span className="flex-1 text-fog">
             {summaries.length === 1 ? "1 summary" : `${summaries.length} summaries`} of earlier turns
           </span>
-          <span className="text-fog">{summaryCosts.length ? formatCost(summaryCosts.reduce((sum, cost) => sum + cost, 0)) : "—"}</span>
+          <span className="text-fog">
+            {summaryCosts.length ? formatCost(summaryCosts.reduce((sum, cost) => sum + cost, 0)) : "—"}
+            {summaryCosts.length && summaryCosts.length < summaries.length ? " + unpriced" : ""}
+          </span>
         </p>
       ) : null}
       {unreported ? (

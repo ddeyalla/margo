@@ -119,6 +119,8 @@ export function ItemCard({
   const onKey = useEffectEvent((event: KeyboardEvent) => {
     if (!revealed) {
       if (type === "flip" && (event.key === " " || event.key === "Enter")) {
+        /* Enter or Space on a focused button or link is that control's own press. */
+        if (event.target instanceof Element && event.target.closest("button, a")) return;
         event.preventDefault();
         reveal();
       } else if (type === "choice") {

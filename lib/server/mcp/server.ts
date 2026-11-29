@@ -102,8 +102,13 @@ export const serve = async (input: Readable, output: Writable): Promise<void> =>
     }
     const { id, method } = isRecord(message) ? message : ({} as Message);
     if (typeof method !== "string") {
-      /* A reply to something this server never asks is ignored; anything else is not a request. */
-      if (!isRecord(message)) send({ id: null, error: { code: -32600, message: "Invalid request" } });
+      /* A reply to something this server never asks is ignored; anything else is not a request, and its sender is told. */
+      const reply = isRecord(message) && ("result" in message || "error" in message);
+      if (!reply) send({ id: isRecord(message) && (typeof id === "string" || typeof id === "number") ? id : null, error: { code: -32600, message: "Invalid request" } });
+      continue;
+    }
+    if (message.jsonrpc !== "2.0") {
+      send({ id: typeof id === "string" || typeof id === "number" ? id : null, error: { code: -32600, message: "Invalid request: jsonrpc must be 2.0." } });
       continue;
     }
     /* A message with no id is a notification, such as "notifications/initialized": nothing is answered. */

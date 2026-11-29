@@ -5,6 +5,7 @@ import { PlanChat } from "@/components/courses/PlanChat";
 import { Spinner } from "@/components/ui";
 import { readCourses } from "@/lib/server/courses/store";
 import { readSettings } from "@/lib/server/settings";
+import { MAX_MESSAGE } from "@/lib/server/validate";
 
 /** The home chat that plans a Course. `?q=` starts it with that message; `?id=` reopens a chat. */
 export default function PlanPage({ searchParams }: PageProps<"/plan">) {
@@ -18,6 +19,9 @@ export default function PlanPage({ searchParams }: PageProps<"/plan">) {
   );
 }
 
+/** The `?q=` message, unless it is longer than the server takes: it would only fail, and again at each reload. */
+const startText = (text: string | null) => (text && text.length <= MAX_MESSAGE ? text : null);
+
 async function Plan({ searchParams }: Pick<PageProps<"/plan">, "searchParams">) {
   await connection();
   const params = await searchParams;
@@ -25,5 +29,5 @@ async function Plan({ searchParams }: Pick<PageProps<"/plan">, "searchParams">) 
   const id = one(params.id);
   const [{ plans }, settings] = await Promise.all([readCourses(), readSettings()]);
   const plan = id ? (plans.find((p) => p.id === id) ?? null) : null;
-  return <PlanChat initialPlan={plan} firstMessage={plan ? null : one(params.q)} provider={settings.provider} models={settings.models} />;
+  return <PlanChat initialPlan={plan} firstMessage={plan ? null : startText(one(params.q))} provider={settings.provider} models={settings.models} />;
 }

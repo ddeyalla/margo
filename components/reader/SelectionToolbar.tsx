@@ -90,6 +90,13 @@ export function SelectionToolbar({
   const [asking, setAsking] = useState<InputKind | null>(null);
   /* The second row of actions, behind More. */
   const [more, setMore] = useState(false);
+  /* More was pressed from the keyboard: the button goes, so focus moves to Back instead of being lost. */
+  const backRef = useRef<HTMLButtonElement>(null);
+  const refocus = useRef(false);
+  useLayoutEffect(() => {
+    if (more && refocus.current) backRef.current?.focus();
+    refocus.current = false;
+  }, [more]);
   const [question, setQuestion] = useState("");
   const boxRef = useRef<HTMLDivElement>(null);
   /* Read once the reader reaches for the toolbar, before focus can move and clear a PDF selection. */
@@ -141,6 +148,9 @@ export function SelectionToolbar({
         snapshot.current = null;
         /* The next selection starts on the first row again. */
         setMore(false);
+      } else {
+        /* A new selection must not act on the old passage. The next action reads the live selection again. */
+        snapshot.current = null;
       }
       rectRef.current = next;
       if (shownRef.current !== !!next) show(!!next);
@@ -264,7 +274,7 @@ export function SelectionToolbar({
           </>
         ) : more ? (
           <>
-            <ToolbarButton aria-label="Back" title="Back" onClick={() => setMore(false)} className={`${itemClass} w-7 justify-center px-0`}>
+            <ToolbarButton ref={backRef} aria-label="Back" title="Back" onClick={() => setMore(false)} className={`${itemClass} w-7 justify-center px-0`}>
               <ChevronLeft />
             </ToolbarButton>
             <Action icon={<NotebookPen />} label="Note" title="Write a note on this passage" disabled={false} onPress={() => keep(onNote)} />
@@ -289,7 +299,9 @@ export function SelectionToolbar({
               aria-expanded={false}
               title="More"
               onClick={() => {
-                if (take()) setMore(true);
+                if (!take()) return;
+                refocus.current = !!boxRef.current?.contains(document.activeElement);
+                setMore(true);
               }}
               className={`${itemClass} w-7 justify-center px-0`}
             >

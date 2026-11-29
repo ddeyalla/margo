@@ -31,17 +31,20 @@ export const chapterBlocks = (text: BookText, labels: readonly string[]) => {
   return text.blocks.filter((block) => block.chapter !== null && wanted.has(block.chapter));
 };
 
-/** Thins a long chapter evenly so the tutor still sees all of it, start to end. */
+/** Thins a long chapter evenly by length, so the tutor still sees all of it, start to end, and the text stays near `max`. */
 export const fitBlocks = <T extends { text: string }>(blocks: readonly T[], max = MAX_CHARS): T[] => {
   const total = blocks.reduce((sum, block) => sum + block.text.length, 0);
   if (total <= max) return [...blocks];
   const keep = max / total;
-  let budget = 0;
-  return blocks.filter(() => {
-    budget += keep;
-    if (budget < 1) return false;
-    budget -= 1;
-    return true;
+  /* A block is kept while the text kept so far is not ahead of its share, so the first block is always kept. */
+  let kept = 0;
+  let seen = 0;
+  return blocks.filter((block) => {
+    /* A later block that would take the text past `max` is skipped, so one long block cannot break the budget. */
+    const take = kept <= keep * seen && (kept === 0 || kept + block.text.length <= max);
+    seen += block.text.length;
+    if (take) kept += block.text.length;
+    return take;
   });
 };
 

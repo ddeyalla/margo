@@ -25,6 +25,7 @@ export interface SavedSummary {
   highlights: number;
   notes: number;
   cardSets: number;
+  quizzes: number;
   threads: number;
   hasPosition: boolean;
 }
@@ -169,6 +170,8 @@ interface ThreadBase {
   createdAt: string;
   messages: ChatMessage[];
   compaction?: Compaction;
+  /** What summaries used that failed before the thread had a summary. They were billed, so they count in the thread's cost. */
+  summaryUsage?: TurnUsage[];
 }
 
 /** A thread about a passage the reader selected. */
@@ -320,6 +323,9 @@ export interface CardSet {
   quote: string;
   chapterTitle: string | null;
   fact: string;
+  /** The text just around the passage when the cards were made, so a remake sees the same context. Absent on sets saved before it was kept. */
+  before?: string;
+  after?: string;
   cues: Cue[];
   schedule: Schedule;
   /** The cue a set in learning or relearning keeps showing until it graduates. */
@@ -329,6 +335,8 @@ export interface CardSet {
   createdAt: string;
   /** The latest ratings, oldest first, at most `HISTORY_LIMIT`. Absent on sets saved before it was kept. */
   history?: ReviewRecord[];
+  /** How many ratings the set got on each study day, kept apart from `history` so its cap never shrinks a past day. Absent on sets saved before it was kept. */
+  ratingDays?: Record<string, number>;
 }
 
 export interface BookState {

@@ -3,13 +3,12 @@
 import { memo, useState } from "react";
 import { Tabs, TabsList, TabsPanel, TabsTab } from "@ui-sdk/react/tabs";
 import { HighlightsTab } from "@/components/annotations/HighlightsTab";
-import { NotesTab, type NoteDraft } from "@/components/annotations/NotesTab";
+import type { NoteDraft } from "@/components/annotations/NotesTab";
 import type { AnnotationsApi } from "@/components/annotations/useAnnotations";
-import { CardsTab } from "@/components/cards/CardsTab";
 import type { CardsApi } from "@/components/cards/useCards";
-import { ChatTab } from "@/components/chat/ChatTab";
 import type { QuoteDraft } from "@/components/chat/Quotes";
 import { usePill } from "@/components/ui/pill";
+import { CardsTab, ChatTab, NotesTab, prefetchTab } from "./lazyPanels";
 import type { MessageDraft, Tutor } from "@/components/chat/useTutor";
 import type { Anchor, CardSet, Highlight, PanelTab, PassageThread, QuotedPassage } from "@/lib/shared/types";
 
@@ -78,6 +77,9 @@ export const SidePanel = memo(function SidePanel({
 }) {
   const { groupRef, pill, sliding, choose } = usePill(tab, "[data-selected]");
   const [keyed, setKeyed] = useState(false);
+  /* A lazy tab mounts when it is first shown, and stays mounted after. A tab never shown costs no code and no memory. */
+  const [visited, setVisited] = useState<ReadonlySet<PanelTab>>(() => new Set([tab]));
+  if (!visited.has(tab)) setVisited(new Set([...visited, tab]));
   return (
     <Tabs
       value={tab}
@@ -98,6 +100,8 @@ export const SidePanel = memo(function SidePanel({
             <TabsTab
               key={value}
               value={value}
+              onPointerEnter={() => prefetchTab(value)}
+              onFocus={() => prefetchTab(value)}
               className="press relative h-7 flex-1 rounded-sm px-2.5 text-label font-medium text-dim outline-none transition-[color,scale] duration-[var(--duration-fast)] hover:text-paper focus-visible:outline-2 focus-visible:outline-accent data-[selected]:bg-panel-raised data-[selected]:text-paper data-[selected]:shadow-chip group-data-[placed]/pill:data-[selected]:bg-transparent group-data-[placed]/pill:data-[selected]:shadow-none"
             >
               {label}
@@ -106,9 +110,10 @@ export const SidePanel = memo(function SidePanel({
         </TabsList>
       </div>
       <TabsPanel value="chat" className={panelClass}>
-        <ChatTab shown={panelOpen && tab === "chat"} keyed={keyed} tutor={tutor} unavailable={unavailable} onJump={onJump} onAsk={onAsk} onSendParked={onSendParked} onReply={onReply} onRetry={onRetry} onDeeper={onDeeper} onSaveNote={annotations.addNote} quotes={quotes} onFindQuote={onFindQuote} />
+        {visited.has("chat") ? <ChatTab shown={panelOpen && tab === "chat"} keyed={keyed} tutor={tutor} unavailable={unavailable} onJump={onJump} onAsk={onAsk} onSendParked={onSendParked} onReply={onReply} onRetry={onRetry} onDeeper={onDeeper} onSaveNote={annotations.addNote} quotes={quotes} onFindQuote={onFindQuote} /> : null}
       </TabsPanel>
       <TabsPanel value="notes" className={panelClass}>
+        {visited.has("notes") ? (
         <NotesTab
           notes={annotations.notes}
           draft={noteDraft}
@@ -116,16 +121,16 @@ export const SidePanel = memo(function SidePanel({
           vault={annotations.vault}
           onDraft={onNoteDraft}
           onAdd={(selection, body) => {
-            annotations.addNote(selection, body);
-            onNoteDraft(null);
+            /* The draft stays until the note is saved, so a failed save keeps the typed text. */
+            void annotations.addNote(selection, body).then((ok) => ok && onNoteDraft(null));
           }}
           onEdit={(id, body) => {
-            annotations.editNote(id, body);
-            onNoteDraft(null);
+            void annotations.editNote(id, body).then((ok) => ok && onNoteDraft(null));
           }}
           onRemove={annotations.removeNote}
           onJump={onJump}
         />
+        ) : null}
       </TabsPanel>
       <TabsPanel value="highlights" className={panelClass}>
         <HighlightsTab
@@ -139,7 +144,7 @@ export const SidePanel = memo(function SidePanel({
         />
       </TabsPanel>
       <TabsPanel value="cards" className={panelClass}>
-        <CardsTab cards={cards} onReview={onReview} onJump={onJump} onRemake={onRemakeCards} />
+        {visited.has("cards") ? <CardsTab cards={cards} onReview={onReview} onJump={onJump} onRemake={onRemakeCards} /> : null}
       </TabsPanel>
     </Tabs>
   );

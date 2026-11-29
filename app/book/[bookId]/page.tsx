@@ -76,11 +76,16 @@ function LibraryUnavailable({ message }: { message: string }) {
   );
 }
 
+/* Same outer sizes as BookWorkspace: a 48px header, 8px side and bottom padding, a rounded book card, a handle and the 380px tutor panel. This keeps the page from shifting when the real layout replaces it. */
 function BookSkeleton() {
   return (
     <div className="flex h-dvh flex-col bg-ink">
-      <div className="h-11 shrink-0 bg-shell" />
-      <div className="flex-1 bg-page" />
+      <div className="h-12 shrink-0" />
+      <div className="flex min-h-0 flex-1 px-2 pb-2">
+        <div className="min-w-0 flex-1 rounded-xl bg-page shadow-canvas" />
+        <div className="w-2 shrink-0" />
+        <div className="w-[380px] shrink-0" />
+      </div>
     </div>
   );
 }

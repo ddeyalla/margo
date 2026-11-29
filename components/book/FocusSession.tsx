@@ -3,6 +3,8 @@
 import { useEffect, useRef, useState } from "react";
 import { Timer } from "lucide-react";
 import { Button, IconButton, Segmented } from "@/components/ui";
+import { BookModal } from "@/components/ui/dialog";
+import { useUnsentText } from "@/lib/client/unsent";
 import { DEFAULT_FOCUS_MINUTES, FOCUS_CHOICES } from "@/lib/shared/focus";
 import { formatRemaining } from "./useFocusSession";
 
@@ -107,31 +109,31 @@ export function FocusRecap({
   onSkip(): void;
 }) {
   const [text, setText] = useState("");
+  /* Words written from memory hold off a window refresh until they are sent or skipped. */
+  useUnsentText(text.trim().length > 0);
   const ask = () => {
     if (text.trim() && !askBlocked) onAsk(text.trim());
   };
+  const title = early ? (minutes ? `${minutesText(minutes)} read` : "Session ended") : `${minutesText(minutes)}, done`;
   return (
-    <div className="absolute inset-0 z-40 flex items-center justify-center bg-page/70 p-6 backdrop-blur-[2px]">
+    <BookModal
+      label="Focus session recap"
+      heading={<h2 className="truncate text-headline font-semibold text-paper">{title}</h2>}
+      closeLabel="Skip"
+      veiled
+      lightDismiss={false}
+      onClose={onSkip}
+    >
       <form
-        role="dialog"
-        aria-labelledby="focus-recap-title"
         onSubmit={(event) => {
           event.preventDefault();
           ask();
         }}
-        onKeyDown={(event) => {
-          if (event.key === "Escape") onSkip();
-        }}
-        className="animate-rise flex w-[min(440px,100%)] flex-col gap-4 rounded-xl bg-panel-raised p-5 shadow-dialog"
+        className="flex w-full flex-col gap-4"
       >
-        <div className="flex flex-col gap-1">
-          <h2 id="focus-recap-title" className="text-headline font-semibold text-paper">
-            {early ? (minutes ? `${minutesText(minutes)} read` : "Session ended") : `${minutesText(minutes)}, done`}
-          </h2>
-          <p className="text-body text-fog">What are the two ideas worth keeping? Write them from memory; the tutor will check them against the book.</p>
-        </div>
+        <p className="text-body text-fog">What are the two ideas worth keeping? Write them from memory; the tutor will check them against the book.</p>
         <textarea
-          autoFocus
+          data-autofocus
           rows={4}
           value={text}
           onChange={(event) => setText(event.target.value)}
@@ -155,6 +157,6 @@ export function FocusRecap({
           </span>
         </div>
       </form>
-    </div>
+    </BookModal>
   );
 }

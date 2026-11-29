@@ -73,10 +73,11 @@ export const POST = withBook(async ({ book, request }) => {
     return Response.json({ error: error instanceof Error ? error.message : "The tutor could not make cards." }, { status: 502 });
   }
 
-  if (reply.fact === null || !verified) return Response.json({ cardSets: state.cardSets, added: 0, reason: reply.fact === null ? reply.reason : null });
+  /* The tutor took a while: the reader may have edited cards since `state` was read, so answer with what is saved now. */
+  if (reply.fact === null || !verified) return Response.json({ cardSets: (await readBookState(book.id)).cardSets, added: 0, reason: reply.fact === null ? reply.reason : null });
   if (!verified.kept.length) {
     return Response.json({
-      cardSets: state.cardSets,
+      cardSets: (await readBookState(book.id)).cardSets,
       added: 0,
       reason: `The tutor's cards didn't hold up when checked against the passage, so none were saved. ${verified.dropped[0]?.reason ?? ""}`.trim(),
     });

@@ -181,19 +181,29 @@ export interface SittingRecord {
   /** For a retest: the `at` of the test it follows. */
   retestOf?: string;
   answers: readonly QuizAnswer[];
+  /** The ids of the questions the sitting selected. When set, only these can count. */
+  asked?: readonly string[];
 }
 
 /**
  * Saves a sitting into the book's quizzes: each answer goes to the quiz its question belongs to, so a question's
  * history stays in one place, and every attempt written carries the same time. Only a test can pass a chapter, at
  * 80 % of everything it asked, and only when it asked enough of the chapter's own questions. Answers to questions
- * the book doesn't have, and second answers, are dropped. Null when the chapter has no quiz.
+ * the book doesn't have, answers to questions the sitting could not ask, and second answers, are dropped. A test asks
+ * the chapter's own questions and the checked questions of other chapters; a retest asks only what its test asked.
+ * Null when the chapter has no quiz.
  */
-export const recordSitting = (quizzes: readonly ChapterQuiz[], { chapter, kind, retestOf, answers }: SittingRecord, at: Date): ChapterQuiz[] | null => {
+export const recordSitting = (quizzes: readonly ChapterQuiz[], { chapter, kind, retestOf, answers, asked }: SittingRecord, at: Date): ChapterQuiz[] | null => {
   const target = quizzes.find((quiz) => quiz.chapter === chapter);
   if (!target) return null;
+  const testAsked = kind === "retest" && retestOf ? new Set(quizzes.flatMap((quiz) => quiz.attempts.filter((attempt) => attempt.at === retestOf).flatMap((attempt) => attempt.answers.map((a) => a.questionId)))) : null;
+  const selected = asked ? new Set(asked) : null;
+  /* Only a question the sitting could ask counts: the chapter's askable ones, other chapters' checked ones, and, when
+     the caller names the sitting's items, only those. */
+  const askedHere = (quiz: ChapterQuiz, question: QuizQuestion) =>
+    (!selected || selected.has(question.id)) && (testAsked ? testAsked.has(question.id) : quiz === target ? askable(target).includes(question) : !!question.verifiedAt);
   const owner = new Map<string, string>();
-  for (const quiz of quizzes) for (const question of quiz.questions) if (!owner.has(question.id)) owner.set(question.id, quiz.chapter);
+  for (const quiz of quizzes) for (const question of quiz.questions) if (!owner.has(question.id) && askedHere(quiz, question)) owner.set(question.id, quiz.chapter);
   const seen = new Set<string>();
   const kept = answers.filter((answer) => owner.has(answer.questionId) && !seen.has(answer.questionId) && !!seen.add(answer.questionId));
   const of = kept.length;

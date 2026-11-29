@@ -133,17 +133,32 @@ export const renderVault = (book: VaultBook, { highlights, notes, cardSets = [] 
 
 /** Older files put `bookId` after the title and author, so enough is read to reach it past a long pair. */
 const HEAD_BYTES = 8192;
+/** A frontmatter longer than this is not one the app wrote. */
+const MAX_FRONTMATTER_BYTES = 1024 * 1024;
 
 /** The `bookId` in a note file's frontmatter, or null when the file is missing, is someone else's note or has none. */
 export const fileBookId = async (file: string): Promise<string | null> => {
   let handle;
   try {
     handle = await open(file, "r");
-    const { buffer, bytesRead } = await handle.read(Buffer.alloc(HEAD_BYTES), 0, HEAD_BYTES, 0);
-    const head = buffer.toString("utf8", 0, bytesRead);
-    if (!/^---\r?\n/.test(head)) return null;
-    const end = head.indexOf("\n---", 3);
-    return (head.slice(0, end === -1 ? undefined : end).match(/^bookId: *(\S+)\s*$/m) ?? [])[1] ?? null;
+    /* The whole frontmatter is read, chunk by chunk, so a long title or tag list cannot hide the marker. */
+    let head = "";
+    let end = -1;
+    for (let at = 0; at < MAX_FRONTMATTER_BYTES; at += HEAD_BYTES) {
+      const { buffer, bytesRead } = await handle.read(Buffer.alloc(HEAD_BYTES), 0, HEAD_BYTES, at);
+      if (bytesRead === 0) break;
+      head += buffer.toString("utf8", 0, bytesRead);
+      if (!/^---\r?\n/.test(head)) return null;
+      end = head.indexOf("\n---", 3);
+      if (end !== -1) break;
+    }
+    /* No closing line: not a frontmatter the app wrote. */
+    if (end === -1) return null;
+    const frontmatter = head.slice(0, end);
+    /* A note of the reader's own may carry a `bookId` field. Only the app's files have an id of the right form and the marker. */
+    if (!/^generated: *\S/m.test(frontmatter)) return null;
+    const id = (frontmatter.match(/^bookId: *(\S+)\s*$/m) ?? [])[1] ?? null;
+    return id && /^[0-9a-f]{40}$/.test(id) ? id : null;
   } catch {
     return null;
   } finally {

@@ -57,7 +57,8 @@ export interface Citations {
   /** Goes to a passage; resolves false when the book no longer has it there. */
   find(quote: QuotedPassage): Promise<boolean>;
   /** Saves a passage with the tutor's words about it as a note. */
-  save(quote: QuotedPassage, body: string): void;
+  /** Gives false when the note was not saved. */
+  save(quote: QuotedPassage, body: string): Promise<boolean> | void;
 }
 
 export const CitationsContext = createContext<Citations | null>(null);
@@ -160,8 +161,7 @@ function Source({ number, claims }: { number: number; claims: string[] }) {
         type="button"
         disabled={saved}
         onClick={() => {
-          citations.save(quote, citationNote(claims));
-          setSaved(true);
+          void Promise.resolve(citations.save(quote, citationNote(claims))).then((ok) => ok !== false && setSaved(true));
         }}
         className="press shrink-0 rounded-xs px-1.5 py-0.5 text-caption text-dim transition-colors duration-[var(--duration-fast)] hover:bg-tint hover:text-paper disabled:pointer-events-none"
       >

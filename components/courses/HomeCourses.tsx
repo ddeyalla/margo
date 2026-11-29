@@ -33,7 +33,10 @@ const PIP: Record<UnitState, string> = { done: "bg-live", started: "bg-paper/70"
 export async function HomeCourses() {
   await connection();
   const now = new Date();
-  const { courses } = await readCourses().catch(() => ({ courses: [] as Course[] }));
+  const { courses } = await readCourses().catch((failure) => {
+    console.error("Margo: the courses file could not be read.", failure);
+    return { courses: [] as Course[] };
+  });
   const rows = await Promise.all(courses.map(async (course) => ({ course, mastery: await masteryOf(course, now), ...(await progressOf(course)) })));
 
   return (

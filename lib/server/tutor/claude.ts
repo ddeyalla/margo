@@ -102,6 +102,9 @@ const LOST_SESSION = /no conversation found/i;
 
 async function* run(turn: TutorTurn, signal: AbortSignal): AsyncGenerator<TutorEvent> {
   let lostSession = false;
+  /* The usage line comes before the error line of a lost session. It is held back, so a run that is replayed
+     does not save its empty usage. */
+  let held: TutorEvent | null = null;
   for await (const event of streamCli({
     command: "claude",
     args: claudeArgs(turn),
@@ -111,12 +114,24 @@ async function* run(turn: TutorTurn, signal: AbortSignal): AsyncGenerator<TutorE
     parseLine: parseClaudeLine,
     describeExit: (code, stderr) => lastErrorLine(stderr) ?? `Claude Code exited with code ${code}.`,
   })) {
+    if (event.type === "usage") {
+      if (held) yield held;
+      held = event;
+      continue;
+    }
     if (event.type === "error" && turn.sessionId && LOST_SESSION.test(event.message)) {
       lostSession = true;
+      held = null;
       break;
+    }
+    /* Any other event lets the held usage go first, so a failed turn still reports what it used, before its error. */
+    if (held) {
+      yield held;
+      held = null;
     }
     yield event;
   }
+  if (held) yield held;
   /* The CLI forgot the session (its scratch folder was cleared): replay the whole thread instead. */
   if (lostSession) yield* run({ ...turn, sessionId: null }, signal);
 }

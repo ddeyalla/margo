@@ -57,7 +57,8 @@ export function MicButton({ dictation, disabled = false, className }: { dictatio
       aria-pressed={recording}
       aria-busy={phase === "transcribing"}
       title={phase === "idle" ? LABELS.idle : undefined}
-      disabled={disabled || phase === "transcribing"}
+      /* Never disabled while recording: the reader must always be able to stop the mic. */
+      disabled={(disabled && !recording) || phase === "transcribing"}
       onMouseDown={(event) => event.preventDefault()}
       onClick={() => void dictation.toggle()}
       className={clsx(

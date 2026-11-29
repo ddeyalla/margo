@@ -8,6 +8,9 @@ export interface NewCards {
   quote: string;
   chapterTitle: string | null;
   fact: string;
+  /** The text around the passage, kept so a remake gets the same context. */
+  before?: string;
+  after?: string;
   /** `verifiedAt` is when a card was checked against the passage; absent on a card that wasn't. */
   cards: NewCard[];
 }
@@ -54,13 +57,19 @@ export const addCards = (sets: CardSet[], added: NewCards, now: Date, newId: () 
     });
   }
   if (!cues.length) return { sets, count: 0 };
-  if (existing) return { sets: sets.map((set) => (set === existing ? { ...set, cues: [...set.cues, ...cues] } : set)), count: cues.length };
+  /* Context is kept once. A set saved before it was kept gets it now. */
+  const context = (set: Pick<CardSet, "before" | "after">) => ({
+    ...(set.before ?? added.before ? { before: set.before ?? added.before } : {}),
+    ...(set.after ?? added.after ? { after: set.after ?? added.after } : {}),
+  });
+  if (existing) return { sets: sets.map((set) => (set === existing ? { ...set, ...context(set), cues: [...set.cues, ...cues] } : set)), count: cues.length };
   const set: CardSet = {
     id: newId(),
     anchor: added.anchor,
     quote: added.quote,
     chapterTitle: added.chapterTitle,
     fact: added.fact,
+    ...context({}),
     cues,
     schedule: newSchedule(now),
     learningCueId: null,
@@ -80,7 +89,7 @@ const editedCue = ({ verifiedAt, ...cue }: Cue, question: string, answer: string
     ...rest,
     ...kept,
     /* The points a right answer must make came from the old answer. */
-    ...(rubric && answer === cue.answer ? { rubric } : {}),
+    ...(rubric && answer === cue.answer && question === cue.question ? { rubric } : {}),
     question,
     answer,
     ...(verifiedAt && question === cue.question && answer === cue.answer ? { verifiedAt } : {}),

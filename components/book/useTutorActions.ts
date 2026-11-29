@@ -58,7 +58,7 @@ export function useTutorActions({
    * `onStart` runs once the recap is going ahead.
    */
   const recap = (resume: OpeningNotice["resume"] | undefined, onStart: () => void) => {
-    if (!provider || !resume || tutor.sending) return;
+    if (!provider || !resume || tutor.sending || tutor.queued) return;
     onStart();
     showTab("chat");
     const here = spot.get();

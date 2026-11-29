@@ -181,7 +181,8 @@ const build = (state: EditorState): DecorationSet => {
           const textTo = marks[1].from;
           const href = doc.sliceString(url.from, url.to);
           const on = active(from);
-          ranges.push(mark("cm-md-link", { "data-href": href, "data-open": on ? "mod" : "click" }).range(textFrom, textTo));
+          /* A mark may not be empty: `[](url)` has no label to mark. */
+          if (textTo > textFrom) ranges.push(mark("cm-md-link", { "data-href": href, "data-open": on ? "mod" : "click" }).range(textFrom, textTo));
           if (!on && textTo > textFrom) {
             ranges.push(hide.range(from, textFrom));
             ranges.push(hide.range(textTo, to));

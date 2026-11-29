@@ -143,8 +143,8 @@ describe("writing and saving a summary", () => {
 
   it("gives up without a summary when the tutor fails, so the turn goes ahead as it was", async () => {
     const thread = longThread(200);
-    expect(await writeSummary(fakeProvider(null), book, thread, foldPoint(thread) ?? 0, null, new AbortController().signal)).toBeNull();
-    expect(await writeSummary(fakeProvider("   "), book, thread, foldPoint(thread) ?? 0, null, new AbortController().signal)).toBeNull();
+    expect((await writeSummary(fakeProvider(null), book, thread, foldPoint(thread) ?? 0, null, new AbortController().signal)).summary).toBeNull();
+    expect((await writeSummary(fakeProvider("   "), book, thread, foldPoint(thread) ?? 0, null, new AbortController().signal)).summary).toBeNull();
   });
 });
 

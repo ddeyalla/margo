@@ -8,7 +8,7 @@ export const positiveOrNull = (value: unknown): number | null => (typeof value =
 /** A token count at a glance: 950, 1.2K, 312K, 1M. */
 export const formatTokens = (count: number): string => {
   if (count < 1000) return String(count);
-  if (count < 1_000_000) return `${count < 10_000 ? (count / 1000).toFixed(1).replace(/\.0$/, "") : Math.round(count / 1000)}K`;
+  if (count < 999_500) return `${count < 10_000 ? (count / 1000).toFixed(1).replace(/\.0$/, "") : Math.round(count / 1000)}K`;
   return `${(count / 1_000_000).toFixed(count < 10_000_000 ? 1 : 0).replace(/\.0$/, "")}M`;
 };
 
@@ -84,11 +84,12 @@ export const threadUsage = (thread: Thread): ThreadUsage => {
     let costUsd = usage.costUsd;
     if (costUsd !== null && usage.costScope === "session" && usage.sessionId) {
       costUsd = Math.max(0, costUsd - (costs.get(usage.sessionId) ?? 0));
-      costs.set(usage.sessionId, usage.costUsd ?? 0);
+      /* The total is the new baseline, so a lower total (a restarted count) is followed. A zero total is ignored. */
+      if (usage.costUsd !== null && usage.costUsd > 0) costs.set(usage.sessionId, usage.costUsd);
     }
     rows.push({ index, answer: answers, usage, tokens, costUsd });
   });
-  const summaries = thread.compaction?.usage ?? [];
+  const summaries = [...(thread.summaryUsage ?? []), ...(thread.compaction?.usage ?? [])];
   const priced = [...rows.flatMap((row) => (row.costUsd === null ? [] : [{ cost: row.costUsd, usage: row.usage }])), ...summaries.flatMap((usage) => (usage.costUsd === null ? [] : [{ cost: usage.costUsd, usage }]))];
   return {
     rows,

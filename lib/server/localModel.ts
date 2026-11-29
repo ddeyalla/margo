@@ -1,4 +1,5 @@
 import { fork, spawn } from "node:child_process";
+import { createHash } from "node:crypto";
 import { createWriteStream } from "node:fs";
 import { access, mkdir, mkdtemp, readdir, rename, rm, stat } from "node:fs/promises";
 import path from "node:path";
@@ -16,6 +17,8 @@ export interface ModelSpec {
   url: string;
   /** The archive's exact size. A download of any other length is thrown away. */
   bytes: number;
+  /** The archive's SHA-256, in hex. When set, a download with another hash is thrown away. */
+  sha256?: string;
   /** Files (or folders) that must all be there for the model to count as installed. */
   files: string[];
   /** For messages: "speech model", "voice model". */
@@ -62,6 +65,9 @@ const stateOf = (name: string): ModelState => {
   return state;
 };
 
+/** The staging folders of the downloads running now, for every model. */
+const activeWork = ((globalThis as { __margoModelWork?: Set<string> }).__margoModelWork ??= new Set());
+
 const extract = (archive: string, into: string) =>
   new Promise<void>((resolve, reject) => {
     const tar = spawn("tar", ["xjf", archive, "-C", into], { stdio: ["ignore", "ignore", "pipe"] });
@@ -95,11 +101,16 @@ export const localModel = <T extends Loaded>(spec: ModelSpec, idleMs: number) =>
    * Downloads the archive to a temp file, checks its size, unpacks it in a temp folder and renames
    * that into place. A crash leaves temp files, which the next download clears, never a half model.
    */
-  const install = async (url = spec.url, bytes = spec.bytes, stallMs = STALL_MS) => {
+  const install = async (url = spec.url, bytes = spec.bytes, stallMs = STALL_MS, sha256 = spec.sha256) => {
     const root = modelsDir();
     await mkdir(root, { recursive: true });
-    for (const entry of await readdir(root)) if (entry.startsWith(".tmp-")) await rm(path.join(/*turbopackIgnore: true*/ root, entry), { recursive: true, force: true });
+    /* Leftovers of a crash go. A folder that another model is downloading into right now stays. */
+    for (const entry of await readdir(root)) {
+      const leftover = path.join(/*turbopackIgnore: true*/ root, entry);
+      if (entry.startsWith(".tmp-") && !activeWork.has(leftover)) await rm(leftover, { recursive: true, force: true });
+    }
     const work = await mkdtemp(path.join(/*turbopackIgnore: true*/ root, ".tmp-"));
+    activeWork.add(work);
     /* The timer restarts whenever bytes arrive; if it runs out the transfer is aborted. */
     const controller = new AbortController();
     let stalled = false;
@@ -117,13 +128,18 @@ export const localModel = <T extends Loaded>(spec: ModelSpec, idleMs: number) =>
       if (!response.ok || !response.body) throw new Error(`The download failed (HTTP ${response.status}).`);
       const archive = path.join(/*turbopackIgnore: true*/ work, "model.tar.bz2");
       const counted = Readable.fromWeb(response.body as import("node:stream/web").ReadableStream<Uint8Array>);
+      const hash = createHash("sha256");
       counted.on("data", (chunk: Buffer) => {
         state.done += chunk.length;
+        hash.update(chunk);
         watch();
       });
       await pipeline(counted, createWriteStream(archive));
+      /* The transfer is over. The unpacking below may take longer than the stall time and is not a stall. */
+      clearTimeout(timer);
       const size = (await stat(archive)).size;
       if (size !== bytes) throw new Error(`The download was ${size} bytes, expected ${bytes}.`);
+      if (sha256 && hash.digest("hex") !== sha256.toLowerCase()) throw new Error("The download does not match its checksum. Try again.");
       const unpacked = path.join(/*turbopackIgnore: true*/ work, "unpacked");
       await mkdir(unpacked);
       await extract(archive, unpacked);
@@ -136,6 +152,7 @@ export const localModel = <T extends Loaded>(spec: ModelSpec, idleMs: number) =>
       throw error;
     } finally {
       clearTimeout(timer);
+      activeWork.delete(work);
       await rm(work, { recursive: true, force: true });
     }
   };
@@ -177,7 +194,11 @@ export const localModel = <T extends Loaded>(spec: ModelSpec, idleMs: number) =>
     try {
       if (!(await isInstalled())) throw new Error(`The ${spec.label} is not installed.`);
       let loading = state.loaded as Promise<T> | null;
-      if (loading && !(await loading.catch(() => null))?.running) loading = null;
+      if (loading && !(await loading.catch(() => null))?.running) {
+        /* Other callers may have seen the same dead model and loaded a new one while this one waited. Use theirs. */
+        if (state.loaded === loading) state.loaded = null;
+        loading = state.loaded as Promise<T> | null;
+      }
       if (!loading) {
         const started = load();
         loading = started;

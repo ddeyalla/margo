@@ -10,10 +10,11 @@ import type { MissingBook, SavedSummary } from "@/lib/shared/types";
 
 const counted = (count: number, one: string, many = `${one}s`) => (count ? [`${count} ${count === 1 ? one : many}`] : []);
 
-const savedParts = (saved: SavedSummary) => [
+export const savedParts = (saved: SavedSummary) => [
   ...counted(saved.highlights, "highlight"),
   ...counted(saved.notes, "note"),
   ...counted(saved.cardSets, "card set"),
+  ...counted(saved.quizzes ?? 0, "quiz", "quizzes"),
   ...counted(saved.threads, "chat"),
 ];
 

@@ -12,6 +12,9 @@ const PROMPTS = {
 /** AppleScript's "User canceled." */
 const CANCELLED = /-128/;
 
+/** The dialog that is open now. A second request for the same folder waits for the same answer. */
+let open: { kind: string; answer: Promise<string> } | null = null;
+
 /**
  * Opens the Mac's own folder dialog and answers with the chosen folder's path, or null when cancelled. The server
  * runs on the reader's Mac, so this gives a browser tab the same Finder picker the Mac app has; a page alone can
@@ -23,13 +26,23 @@ export async function POST(request: Request) {
   const kind = body?.kind === "notes" ? "notes" : "books";
   try {
     /* `activate` brings the dialog in front of the browser rather than behind it. */
-    const { stdout } = await run("osascript", ["-e", "activate", "-e", `POSIX path of (choose folder with prompt "${PROMPTS[kind]}")`], {
-      timeout: 10 * 60_000,
-    });
+    /* One dialog at a time: a request for another folder while one is open would stack a second Finder dialog. */
+    if (open && open.kind !== kind)
+      return Response.json({ error: "Another folder dialog is open. Finish it first." }, { status: 409 });
+    if (!open) {
+      const answer = run("osascript", ["-e", "activate", "-e", `POSIX path of (choose folder with prompt "${PROMPTS[kind]}")`], { timeout: 10 * 60_000 })
+        .then(({ stdout }) => stdout)
+        .finally(() => {
+          if (open?.answer === answer) open = null;
+        });
+      open = { kind, answer };
+    }
+    const stdout = await open.answer;
     const chosen = stdout.trim().replace(/(.)\/$/, "$1");
     return Response.json({ path: chosen || null });
   } catch (error) {
     if (CANCELLED.test(String((error as { stderr?: unknown }).stderr ?? ""))) return Response.json({ path: null });
+    console.error("The folder dialog failed", error);
     return Response.json({ error: "The folder dialog could not open." }, { status: 500 });
   }
 }

@@ -64,10 +64,10 @@ export function RoadmapCard({ roadmap, footer }: { roadmap: Roadmap; footer?: Re
                   <span className="text-paper/90">{book?.title ?? reading.book}</span>
                   {reading.chapters.length ? ": " : null}
                   {reading.chapters.map((chapter, c) => (
-                    <span key={c} className={chapter.inBook || !book?.bookId ? undefined : "text-dim"} title={chapter.inBook || !book?.bookId ? undefined : "Not found in your copy's table of contents"}>
+                    <span key={c} className={chapter.inBook || chapter.unchecked || !book?.bookId ? undefined : "text-dim"} title={chapter.inBook || chapter.unchecked || !book?.bookId ? undefined : "Not found in your copy's table of contents"}>
                       {c ? "; " : null}
                       {chapter.title}
-                      {!chapter.inBook && book?.bookId ? " (not in your copy)" : null}
+                      {!chapter.inBook && !chapter.unchecked && book?.bookId ? " (not in your copy)" : null}
                     </span>
                   ))}
                 </p>

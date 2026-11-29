@@ -82,7 +82,7 @@ export const stem = (word: string): string => {
 };
 
 const tokenSpans = (text: string): TokenSpan[] =>
-  [...text.matchAll(/[\p{L}\p{N}]+/gu)].map((match) => ({ term: stem(fold(match[0])), start: match.index, end: match.index + match[0].length }));
+  [...text.matchAll(/[\p{L}\p{N}\p{M}]+/gu)].map((match) => ({ term: stem(fold(match[0])), start: match.index, end: match.index + match[0].length }));
 
 /** The search terms in a text: runs of letters and digits, case and accents folded, then stemmed. No stop words. */
 export const tokenize = (text: string): string[] => tokenSpans(text).map((span) => span.term);
@@ -205,6 +205,26 @@ const completions = (word: string): Set<string> => {
   return stems;
 };
 
+const sortedCache = new WeakMap<object, string[]>();
+/** A source's terms in order, made once: a source never changes after it is built. */
+const sortedTerms = (postings: ReadonlyMap<string, unknown>): string[] => {
+  let terms = sortedCache.get(postings);
+  if (!terms) sortedCache.set(postings, (terms = [...postings.keys()].sort()));
+  return terms;
+};
+
+/** The index of the first term that is not before `word`. */
+const lowerBound = (terms: readonly string[], word: string): number => {
+  let low = 0;
+  let high = terms.length;
+  while (low < high) {
+    const mid = (low + high) >> 1;
+    if (terms[mid] < word) low = mid + 1;
+    else high = mid;
+  }
+  return low;
+};
+
 /**
  * The query's term groups, and the query as a sequence of indexes into them (for the phrase boost). The last
  * word, while it is being typed, matches terms that start with it and its own stem. When that stem is not a
@@ -212,9 +232,9 @@ const completions = (word: string): Set<string> => {
  * ("stopp" finds "stop"). A word that is a term stays itself: "care" does not reach "car" through "cared".
  */
 const groupsOf = (query: string, sources: readonly SearchSource[]): { groups: TermGroup[]; sequence: number[] } => {
-  const raw = [...query.matchAll(/[\p{L}\p{N}]+/gu)].map((match) => fold(match[0]));
+  const raw = [...query.matchAll(/[\p{L}\p{N}\p{M}]+/gu)].map((match) => fold(match[0]));
   /* Only the word under the cursor is unfinished: the query ends in it, with no space after. */
-  const typing = /[\p{L}\p{N}]$/u.test(query) && raw.at(-1)!.length >= PREFIX_MIN ? raw.length - 1 : -1;
+  const typing = /[\p{L}\p{N}\p{M}]$/u.test(query) && raw.at(-1)!.length >= PREFIX_MIN ? raw.length - 1 : -1;
   const keys = raw.map((word, i) => (i === typing ? `${word}*` : stem(word)));
   const unique = [...new Set(keys)];
   const groups = unique.map((key): TermGroup => {
@@ -223,7 +243,17 @@ const groupsOf = (query: string, sources: readonly SearchSource[]): { groups: Te
       const wordStem = stem(word);
       const stems = sources.some((source) => source.postings.has(wordStem)) ? new Set([wordStem]) : completions(word).add(wordStem);
       const matches = (term: string) => term.startsWith(word) || stems.has(term);
-      return { matches, terms: (source) => [...source.postings.keys()].filter(matches) };
+      return {
+        matches,
+        terms: (source) => {
+          /* The terms that start with the word are one run in the sorted list: no scan of the whole vocabulary. */
+          const sorted = sortedTerms(source.postings);
+          const found = new Set<string>();
+          for (let i = lowerBound(sorted, word); i < sorted.length && sorted[i].startsWith(word); i++) found.add(sorted[i]);
+          for (const stem of stems) if (source.postings.has(stem)) found.add(stem);
+          return [...found];
+        },
+      };
     }
     return { matches: (term) => term === key, terms: (source) => (source.postings.has(key) ? [key] : []) };
   });

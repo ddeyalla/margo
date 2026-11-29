@@ -43,16 +43,22 @@ const dirOf = (notePath: string) => notePath.split("/").slice(0, -1).join("/");
  */
 export const resolveWikiLink = (target: string, fromPath: string, paths: readonly string[]): string | null => {
   if (!target) return fromPath;
-  const wanted = (/\.[a-z0-9]+$/i.test(target) && !MD.test(target) ? target : `${target.replace(MD, "")}.md`).normalize("NFC").toLowerCase();
-  const byPath = (p: string) => p.normalize("NFC").toLowerCase();
-  if (wanted.includes("/")) {
-    const clean = wanted.replace(/^\/+/, "");
-    return paths.find((p) => byPath(p) === clean) ?? paths.find((p) => byPath(p).endsWith(`/${clean}`)) ?? null;
-  }
-  const named = paths.filter((p) => (byPath(p).split("/").pop() ?? "") === wanted);
-  if (!named.length) return null;
+  const key = (value: string) => value.normalize("NFC").toLowerCase();
+  const byPath = key;
   const here = dirOf(fromPath);
-  return named.find((p) => dirOf(p) === here) ?? [...named].sort((a, b) => a.length - b.length || a.localeCompare(b))[0];
+  const find = (wanted: string): string | null => {
+    if (wanted.includes("/")) {
+      const clean = wanted.replace(/^\/+/, "");
+      return paths.find((p) => byPath(p) === clean) ?? paths.find((p) => byPath(p).endsWith(`/${clean}`)) ?? null;
+    }
+    const named = paths.filter((p) => (byPath(p).split("/").pop() ?? "") === wanted);
+    if (!named.length) return null;
+    return named.find((p) => dirOf(p) === here) ?? [...named].sort((a, b) => a.length - b.length || a.localeCompare(b))[0];
+  };
+  const note = key(`${target.replace(MD, "")}.md`);
+  /* A name that ends like a file name ("logo.png") is that file first. "Node.js" and "Chapter 3.1" are notes. */
+  if (/\.[a-z0-9]+$/i.test(target) && !MD.test(target)) return find(key(target)) ?? find(note);
+  return find(note);
 };
 
 /** How a link to `notePath` is written from anywhere: its title, or its path when another file has the same title. */

@@ -9,7 +9,9 @@ import type { ChatRequest, QuestionPlace } from "@/lib/shared/chat";
 import { isParked, parkedFirst } from "@/lib/shared/parked";
 import { offersYourTurn, splitYourTurn } from "@/lib/shared/study";
 import { offerYourTurn, passYourTurn } from "@/lib/client/your-turn";
+import { dropTextDraft, draftKey } from "./drafts";
 import { repairDiagrams } from "./mermaid";
+import { dropImageDraft } from "./useImageDraft";
 import type { BoardMention } from "@/lib/shared/boards";
 import type { BookId, ImageAttachment, ProviderId, QuotedPassage, SelectionContext, Thread, TutorAction } from "@/lib/shared/types";
 
@@ -161,6 +163,8 @@ export function useTutor(bookId: BookId, initialThreads: Thread[], initialActive
           if (thread && !frame.current) frame.current = requestAnimationFrame(publish);
         } else if (event.type === "error") {
           error = event.message;
+          /* The turn failed, so "Summarizing" must not stay on screen. */
+          compacting = false;
         } else {
           finished = true;
           thread = event.thread;
@@ -306,6 +310,11 @@ export function useTutor(bookId: BookId, initialThreads: Thread[], initialActive
       () => false,
     );
     if (!deleted) setThreads((current) => (current.some((t) => t.id === id) ? current : [...current, thread]));
+    else {
+      /* The thread is gone for good: its half-written message and attached images go with it. */
+      dropTextDraft(draftKey(bookId, id));
+      dropImageDraft(bookId, id);
+    }
   });
 
   const listed = useMemo(() => threads.filter((t) => !isParked(t)).sort(newestFirst), [threads]);

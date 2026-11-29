@@ -1,4 +1,4 @@
-import { readFileSync } from "node:fs";
+import { readFileSync, statSync } from "node:fs";
 import path from "node:path";
 
 export interface AppConfig {
@@ -29,12 +29,23 @@ export const savedFolder = (value: unknown): string | null => {
   return trimmed && path.isAbsolute(trimmed) ? path.resolve(trimmed) : null;
 };
 
+type SavedFolders = { booksDir: string | null; notesDir: string | null };
+
+/* settings.json is small, but this runs on every request. The parsed folders are kept until the file changes. */
+let savedCache: { file: string; version: string; folders: SavedFolders } | null = null;
+
 /** Reads the two folders straight from settings.json. A missing or unreadable file means none are saved. */
-const readSavedFolders = (dataDir: string): { booksDir: string | null; notesDir: string | null } => {
+const readSavedFolders = (dataDir: string): SavedFolders => {
+  const file = path.join(/*turbopackIgnore: true*/ dataDir, "settings.json");
   try {
-    const raw: unknown = JSON.parse(readFileSync(path.join(/*turbopackIgnore: true*/ dataDir, "settings.json"), "utf8"));
+    const info = statSync(file);
+    const version = `${info.mtimeMs}:${info.size}`;
+    if (savedCache?.file === file && savedCache.version === version) return savedCache.folders;
+    const raw: unknown = JSON.parse(readFileSync(file, "utf8"));
     const value = typeof raw === "object" && raw !== null ? (raw as Record<string, unknown>) : {};
-    return { booksDir: savedFolder(value.booksDir), notesDir: savedFolder(value.notesDir) };
+    const folders = { booksDir: savedFolder(value.booksDir), notesDir: savedFolder(value.notesDir) };
+    savedCache = { file, version, folders };
+    return folders;
   } catch {
     return { booksDir: null, notesDir: null };
   }

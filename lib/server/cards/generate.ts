@@ -1,6 +1,6 @@
 import { readFileSync } from "node:fs";
 import path from "node:path";
-import { lastRecord, misconceptions } from "@/lib/shared/confidence";
+import { isMisleading, misconceptions, recordSignal } from "@/lib/shared/confidence";
 import type { NewCard } from "@/lib/shared/cards";
 import type { CardSet } from "@/lib/shared/types";
 import type { Checker } from "../check/provider";
@@ -29,15 +29,18 @@ const cardSystem = () => (system ??= readFileSync(path.join(/*turbopackIgnore: t
 const existingCues = (set: CardSet): string =>
   set.cues
     .map((cue) => {
+      if (!isMisleading(set, cue.id)) return `- ${cue.question}`;
       const wrong = misconceptions(set, cue.id);
-      if (!wrong) return `- ${cue.question}`;
-      const thinking = lastRecord(set, cue.id)?.thinking;
+      /* The reader's thinking from the newest confident wrong answer, not from a later right one. */
+      const thinking = [...(set.history ?? [])].reverse().find((record) => record.cueId === cue.id && recordSignal(record) === "misconception")?.thinking;
       return `- ${cue.question}\n  (Answered wrong while sure ${wrong === 1 ? "once" : `${wrong} times`}.${thinking ? ` Last time the reader was thinking: "${thinking}"` : ""})`;
     })
     .join("\n");
 
-export const cardRequest = (book: BookLabel, source: CardSource, existing: CardSet | null): string => {
-  const misled = existing?.cues.some((cue) => misconceptions(existing, cue.id) > 0) ?? false;
+export const cardRequest = (book: BookLabel, given: CardSource, existing: CardSet | null): string => {
+  /* A remake sends no context. The set keeps the context it was made with. */
+  const source = { ...given, before: given.before || existing?.before || "", after: given.after || existing?.after || "" };
+  const misled = existing?.cues.some((cue) => isMisleading(existing, cue.id)) ?? false;
   return [
     `Book: ${book.title}${book.author ? `, by ${book.author}` : ""}`,
     source.chapterTitle ? `Where: ${source.chapterTitle}` : null,
@@ -52,7 +55,7 @@ export const cardRequest = (book: BookLabel, source: CardSource, existing: CardS
     `<after>\n${source.after || "(end of the section)"}\n</after>`,
     "",
     existing?.cues.length
-      ? `The reader already has these cards on this passage. Add only cards that start somewhere new, for the same fact. If these already cover it, return no cards.\n${existingCues(existing)}\n\n${
+      ? `The reader already has these cards on this passage. Add only cards that start somewhere new, for the same fact. If these already cover it, return no cards.${existing.fact ? `\nThe fact: ${existing.fact}` : ""}\n${existingCues(existing)}\n\n${
           misled
             ? "A card the reader answered wrong while sure is a bad cue, not a bad reader: its wording leads to a wrong answer that feels right. Write one card that asks for the same fact from somewhere that can't be misread that way, even if the others already cover the fact.\n\n"
             : ""
@@ -79,11 +82,11 @@ export const verifyCards = async (
   source: CardSource,
   cards: readonly Omit<NewCard, "verifiedAt">[],
   signal: AbortSignal,
-  now = new Date(),
+  now?: Date,
 ): Promise<{ kept: NewCard[]; dropped: { question: string; reason: string }[] }> => {
   const passage = cardPassage(source);
   const results = await pooled(cards, CHECKS_AT_ONCE, (card) => checked(provider, { question: card.question, expected: card.answer, passage }, model, signal));
-  const verifiedAt = now.toISOString();
+  const verifiedAt = (now ?? new Date()).toISOString();
   return {
     kept: cards.filter((_, i) => isVerified(results[i])).map((card) => ({ ...card, verifiedAt })),
     dropped: cards.flatMap((card, i) => (isVerified(results[i]) ? [] : [{ question: card.question, reason: results[i].reason }])),

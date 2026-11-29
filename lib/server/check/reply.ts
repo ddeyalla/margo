@@ -25,8 +25,14 @@ export const textField = (value: unknown, max = 2_000): string | null => {
    word edges, and a quote that starts inside a word is still the passage's own text. */
 const plain = (text: string) => text.normalize("NFKC").toLowerCase().replace(/[^\p{L}\p{N}\p{M}]+/gu, "");
 
+/** The shortest quote that counts. A word or two, such as "is", sits inside almost any passage and proves nothing. */
+const MIN_QUOTE = 4;
+
 /** Whether `quote` is a stretch of `passage`, word for word. A model that answers from what it knows can't produce one. */
 export const inPassage = (passage: string, quote: string): boolean => {
   const wanted = plain(quote);
-  return wanted.length > 0 && plain(passage).includes(wanted);
+  return wanted.length >= MIN_QUOTE && plain(passage).includes(wanted);
 };
+
+/** Text for a prompt block: a closing tag inside it is changed, so the text can not end its own block. */
+export const escapeClosing = (text: string): string => text.replace(/<\//g, "<\u200b/");

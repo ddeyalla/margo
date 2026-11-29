@@ -34,6 +34,9 @@ export const PUT = (request: Request) =>
 export const POST = (request: Request) =>
   withNotes(async (notesDir) => {
     const body = (await readObject(request)) ?? {};
-    const text = typeof body.text === "string" ? body.text.slice(0, NOTE_MAX_CHARS) : "";
+    if ((body.text !== undefined && (typeof body.text !== "string" || body.text.length > NOTE_MAX_CHARS)) || (body.folder !== undefined && typeof body.folder !== "string")) {
+      return Response.json({ error: "Send { name, folder?, text? }, with text up to the note limit." }, { status: 400 });
+    }
+    const text = typeof body.text === "string" ? body.text : "";
     return Response.json({ path: await createNote(notesDir, body.name, body.folder ?? "", text) }, { status: 201 });
   });

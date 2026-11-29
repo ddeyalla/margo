@@ -1,7 +1,7 @@
 import type { ProviderId } from "@/lib/shared/types";
 import { readSettings } from "../settings";
 import { CODEX_DEFAULT_MODEL } from "../tutor/codex";
-import { PROVIDERS, probeProviders } from "../tutor/providers";
+import { isProviderId, PROVIDERS, probeProvider, probeProviders } from "../tutor/providers";
 import type { Provider } from "../tutor/types";
 
 /**
@@ -26,7 +26,12 @@ export const checkerFor = (id: ProviderId): Checker => ({ provider: PROVIDERS[id
 /** The checker for a caller that named no tutor: the reader's own choice, else the first tutor that is ready. */
 export const defaultChecker = async (): Promise<Checker | null> => {
   const chosen = (await readSettings()).provider;
-  if (chosen) return checkerFor(chosen);
+  /* The reader's choice is asked alone, so a check does not wait for the probes of the other tutors. */
+  if (chosen && isProviderId(chosen)) {
+    const info = await probeProvider(chosen);
+    if (info.status === "ready") return checkerFor(chosen);
+  }
+  /* The choice is not ready, or none is set: the first tutor that is ready checks. */
   const ready = (await probeProviders()).find((provider) => provider.status === "ready");
   return ready ? checkerFor(ready.id) : null;
 };

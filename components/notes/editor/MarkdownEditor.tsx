@@ -31,7 +31,11 @@ const wrap =
         const n = marker.length;
         const before = view.state.sliceDoc(range.from - n, range.from);
         const after = view.state.sliceDoc(range.to, range.to + n);
-        if (before === marker && after === marker) {
+        /* A single "*" inside "**a**" is part of the bold marker, so the text is not italic yet. */
+        const outerBefore = n === 1 ? view.state.sliceDoc(range.from - n - 1, range.from - n) : "";
+        const outerAfter = n === 1 ? view.state.sliceDoc(range.to + n, range.to + n + 1) : "";
+        const part = n === 1 && (outerBefore === marker || outerAfter === marker);
+        if (before === marker && after === marker && !part) {
           return {
             changes: [
               { from: range.from - n, to: range.from },
@@ -65,19 +69,43 @@ const images = EditorView.domEventHandlers({
   },
 });
 
+/**
+ * Follows each place an image link waits to be inserted. The reader keeps typing while a file uploads, so the
+ * place moves with the text. A change at the place moves it after the change.
+ */
+const waiting = new WeakMap<EditorView, Set<{ pos: number }>>();
+const followWaiting = EditorView.updateListener.of((update) => {
+  if (!update.docChanged) return;
+  for (const place of waiting.get(update.view) ?? []) place.pos = update.changes.mapPos(place.pos, 1);
+});
+
 const insertImages = (view: EditorView, files: File[], at: number, event: Event) => {
   const save = view.state.facet(hostFacet)().saveImage;
   if (!files.length || !save) return false;
   event.preventDefault();
+  const place = { pos: at };
+  const places = waiting.get(view) ?? new Set();
+  places.add(place);
+  waiting.set(view, places);
   void (async () => {
-    for (const file of files) {
-      const link = await save(file);
-      if (!link) continue;
-      const pos = Math.min(at, view.state.doc.length);
-      const lineStart = view.state.doc.lineAt(pos).from === pos;
-      const insert = `${lineStart ? "" : "\n"}${link}\n`;
-      view.dispatch({ changes: { from: pos, insert }, selection: EditorSelection.cursor(pos + insert.length), userEvent: "input.paste" });
-      at = pos + insert.length;
+    try {
+      for (const file of files) {
+        const link = await save(file);
+        if (!link) continue;
+        const pos = Math.min(place.pos, view.state.doc.length);
+        const lineStart = view.state.doc.lineAt(pos).from === pos;
+        const insert = `${lineStart ? "" : "\n"}${link}\n`;
+        /* The caret follows the link only when the reader has not moved it since the paste. */
+        const caret = view.state.selection.main;
+        const follow = caret.empty && caret.head === pos;
+        view.dispatch({
+          changes: { from: pos, insert },
+          ...(follow ? { selection: EditorSelection.cursor(pos + insert.length) } : {}),
+          userEvent: "input.paste",
+        });
+      }
+    } finally {
+      places.delete(place);
     }
   })();
   return true;
@@ -143,6 +171,7 @@ export function MarkdownEditor({
       livePreview,
       linkClicks,
       images,
+      followWaiting,
       noteCompletions,
       codeHighlighting,
       editorTheme(start.compact),
@@ -153,7 +182,7 @@ export function MarkdownEditor({
     if (start.placeholder) extensions.push(placeholderText(start.placeholder));
     if (start.maxLength) {
       const max = start.maxLength;
-      extensions.push(EditorState.transactionFilter.of((tr) => (tr.docChanged && tr.newDoc.length > max && !tr.annotation(external) ? [] : tr)));
+      extensions.push(EditorState.transactionFilter.of((tr) => (tr.docChanged && tr.newDoc.length > max && tr.newDoc.length > tr.startState.doc.length && !tr.annotation(external) ? [] : tr)));
     }
     const view = new EditorView({
       parent: parentRef.current!,

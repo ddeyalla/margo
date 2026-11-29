@@ -11,6 +11,7 @@ import type { AppSettings, BookFormat, ProviderId, ProviderInfo, ReadingFont, Re
 import { useChapter, type PlaceStore } from "./place";
 import { FocusButton } from "./FocusSession";
 import { ReadingSettings } from "./ReadingSettings";
+import { SettingsNotice } from "./settingsNotice";
 import type { BookSettings, ChooseSetting } from "./useBookSettings";
 
 export const TOC_SHORTCUT = "⌘⇧L";
@@ -174,6 +175,7 @@ export function BookHeader({
       >
         <PanelRight />
       </IconButton>
+      <SettingsNotice />
     </header>
   );
 }

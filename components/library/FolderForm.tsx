@@ -4,6 +4,7 @@ import { useRouter } from "next/navigation";
 import { useId, useState } from "react";
 import { Button, Field } from "@/components/ui";
 import { saveFolders } from "@/lib/client/api";
+import { LibraryNotices } from "./LibraryNotices";
 
 export interface FolderValue {
   path: string | null;
@@ -150,6 +151,9 @@ export function FolderForm({ books, notes, onDone }: { books: FolderValue; notes
   };
 
   return (
+    <>
+    {/* In the settings panel the page already has the notices. The first-run page has no panel, so the form brings them. */}
+    {onDone ? null : <LibraryNotices />}
     <form
       className="flex w-full max-w-[460px] flex-col gap-4"
       onSubmit={(event) => {
@@ -198,5 +202,6 @@ export function FolderForm({ books, notes, onDone }: { books: FolderValue; notes
         ) : null}
       </div>
     </form>
+    </>
   );
 }

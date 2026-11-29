@@ -12,6 +12,7 @@ import { parseCompactScene } from "@/lib/shared/boards";
 import { DraftBoard } from "./BoardChip";
 import { DraftImages } from "./Images";
 import { DraftQuotes, type QuoteDraft } from "./Quotes";
+import { textDrafts } from "./drafts";
 import { DictationNote, MicButton } from "./MicButton";
 import { useDictation } from "./useDictation";
 import type { ImageDraft } from "./useImageDraft";
@@ -35,6 +36,7 @@ const MAX_LINES = 8;
  */
 export function Composer({
   placeholder,
+  draftKey,
   disabledReason,
   sending,
   waiting,
@@ -44,6 +46,8 @@ export function Composer({
   onStop,
 }: {
   placeholder: string;
+  /** Where this box's unsent words are kept, so they stay when the reader moves to another thread. */
+  draftKey: string;
   /** Why nothing can be sent; the box is disabled and shows this. */
   disabledReason: string | null;
   sending: boolean;
@@ -54,7 +58,11 @@ export function Composer({
   onSend(draft: MessageDraft): void;
   onStop(): void;
 }) {
-  const [text, setText] = useState("");
+  const [text, setWords] = useState(() => textDrafts.read(draftKey));
+  const setText = (next: string) => {
+    setWords(next);
+    textDrafts.write(draftKey, next);
+  };
   const inputRef = useRef<HTMLTextAreaElement>(null);
   const fileRef = useRef<HTMLInputElement>(null);
   /* Where the caret goes once dictated words are in the box. */
@@ -163,7 +171,7 @@ export function Composer({
           onKeyDown={(event) => {
             /* Backspace at the very start takes the last quoted passage away whole, as it would a character. */
             const input = event.currentTarget;
-            if (event.key === "Backspace" && quoted.length && input.selectionStart === 0 && input.selectionEnd === 0) {
+            if (event.key === "Backspace" && !event.altKey && !event.metaKey && !event.ctrlKey && !event.shiftKey && !event.nativeEvent.isComposing && quoted.length && input.selectionStart === 0 && input.selectionEnd === 0) {
               event.preventDefault();
               unquote(quoted.length - 1);
               return;
@@ -202,7 +210,9 @@ export function Composer({
             {sending
               ? waiting
                 ? "Answering…"
-                : "Answering… ⏎ queues yours"
+                : canSend
+                  ? "Answering… ⏎ queues yours"
+                  : "Answering…"
               : waiting
                 ? "Send or cancel the waiting message first"
                 : images.uploading

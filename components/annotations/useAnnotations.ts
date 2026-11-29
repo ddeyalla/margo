@@ -52,11 +52,12 @@ export function useAnnotations(bookId: BookId, initial: Annotations, reader: Ref
   }, [shown.highlights, reader]);
 
   const send = useCallback(
-    (change: AnnotationChange) => {
+    (change: AnnotationChange): Promise<boolean> => {
       const entry: Pending = { seq: ++seq.current, change, at: new Date().toISOString() };
       setPending((current) => [...current, entry]);
       setError(null);
-      queue.current = queue.current.then(async () => {
+      const done = queue.current.then(async () => {
+        let ok = false;
         try {
           const response = await fetch(`/api/books/${bookId}/annotations`, {
             method: CHANGE_METHODS[change.op],
@@ -72,12 +73,16 @@ export function useAnnotations(bookId: BookId, initial: Annotations, reader: Ref
           setSaved(result.annotations);
           /* A notes-folder failure shows on the Notes and Highlights tabs' vault line, not as an error banner too. */
           setVault(result.vault);
+          ok = true;
         } catch (cause) {
           setError(cause instanceof Error && cause.message !== "Failed to fetch" ? cause.message : "The change could not be saved. Is the app still running?");
         } finally {
           setPending((current) => current.filter((p) => p.seq !== entry.seq));
         }
+        return ok;
       });
+      queue.current = done.then(() => {});
+      return done;
     },
     [bookId],
   );
@@ -93,10 +98,11 @@ export function useAnnotations(bookId: BookId, initial: Annotations, reader: Ref
   );
   const removeHighlight = useCallback((id: string) => send({ op: "remove-highlight", id }), [send]);
   const addNote = useCallback(
+    /** Resolves true when the server saved the note. */
     (selection: PassagePlace, body: string) => {
       const highlightId = crypto.randomUUID();
       made.current.add(highlightId);
-      send({ op: "add-note", note: { ...passageOf(selection), body }, highlightId });
+      return send({ op: "add-note", note: { ...passageOf(selection), body }, highlightId });
     },
     [send],
   );

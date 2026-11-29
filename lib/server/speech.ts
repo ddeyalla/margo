@@ -7,6 +7,8 @@ export const MODEL_NAME = "sherpa-onnx-nemo-parakeet-tdt-0.6b-v3-int8";
 export const MODEL_URL = `https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/${MODEL_NAME}.tar.bz2`;
 /** The archive's exact size. A download of any other length is thrown away. */
 export const MODEL_BYTES = 487_211_443;
+/** The archive's SHA-256, as the release lists it (GitHub API, asr-models). */
+export const MODEL_SHA256 = "1495e91b59d7fc53ddca91f3431758ec99f8fa253fdb0e1e851be0f72b14b0f9";
 
 export const SAMPLE_RATE = 16_000;
 export const MAX_SECONDS = 90;
@@ -26,7 +28,7 @@ export interface Recognizer {
 }
 
 const parakeet = localModel<Recognizer>(
-  { name: MODEL_NAME, url: MODEL_URL, bytes: MODEL_BYTES, files: ["encoder.int8.onnx", "decoder.int8.onnx", "joiner.int8.onnx", "tokens.txt"], label: "speech model" },
+  { name: MODEL_NAME, url: MODEL_URL, bytes: MODEL_BYTES, sha256: MODEL_SHA256, files: ["encoder.int8.onnx", "decoder.int8.onnx", "joiner.int8.onnx", "tokens.txt"], label: "speech model" },
   IDLE_MS,
 );
 

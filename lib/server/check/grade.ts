@@ -1,7 +1,7 @@
 import type { Verdict } from "@/lib/shared/study";
 import { structured } from "../tutor/structured";
 import type { Provider } from "../tutor/types";
-import { inPassage, replyObject, textField } from "./reply";
+import { escapeClosing, inPassage, replyObject, textField } from "./reply";
 
 /** How far the answer makes one point of the rubric. */
 export type Mark = "yes" | "partly" | "no";
@@ -102,7 +102,7 @@ export const parseGradeReply = (text: string, points: number, passage: string): 
   return { marks, confidence, gap: { span, note } };
 };
 
-const tagged = (name: string, text: string) => `<${name}>\n${text}\n</${name}>`;
+const tagged = (name: string, text: string) => `<${name}>\n${escapeClosing(text)}\n</${name}>`;
 
 /** What the rubric call sees. The reader's answer is deliberately not in it. */
 export const rubricRequest = (question: string, expected: string, passage: string): string =>

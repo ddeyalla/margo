@@ -6,6 +6,9 @@
   "main": "electron/main.cjs",
   "description": "A research product on how learning changes in the next decade: read your own books, think out loud, and test what stays.",
   "author": "deyalla",
+  "engines": {
+    "node": ">=22.12"
+  },
   "scripts": {
     "predev": "node scripts/copy-pdfjs-assets.mjs",
     "dev": "next dev -H 127.0.0.1",
@@ -15,11 +18,13 @@
     "lint": "eslint",
     "test": "vitest run",
     "mcp": "node scripts/mcp-server.mjs",
+    "perf": "node scripts/perf/run.mjs",
     "mcp:setup": "node scripts/mcp-setup.mjs",
     "ledger:backfill": "node scripts/ledger-backfill.mjs",
     "app": "electron .",
     "app:server": "next build && node electron/assemble-server.mjs",
-    "app:build": "npm run app:server && electron-builder --mac dmg --arm64"
+    "app:build": "npm run app:server && electron-builder --mac dmg --arm64",
+    "app:build:x64": "node -e \"if(process.arch!=='x64'){console.error('app:build:x64 needs an x64 Node, because the native modules match the host chip. Run it as: arch -x86_64 zsh -c \\\"npm ci && npm run app:build:x64\\\"');process.exit(1)}\" && npm run app:server && electron-builder --mac dmg --x64"
   },
   "dependencies": {
     "@anthropic-ai/sdk": "^1.8.0",
@@ -64,6 +69,7 @@
     "electron-builder": "26.18.0",
     "eslint": "^9",
     "eslint-config-next": "16.4.6",
+    "jiti": "^2.7.0",
     "jsdom": "^26.1.0",
     "tailwindcss": "4.3.3",
     "typescript": "^5",
@@ -101,6 +107,7 @@
       ],
       "icon": "electron/icon.icns",
       "identity": null,
+      "minimumSystemVersion": "13.0",
       "category": "public.app-category.education",
       "extendInfo": {
         "NSMicrophoneUsageDescription": "Margo uses the microphone so you can speak to the tutor. Your voice is turned into text on this Mac and is never sent anywhere."

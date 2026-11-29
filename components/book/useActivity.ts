@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useRef } from "react";
-import type { ActivityKind } from "@/lib/shared/mastery";
+import { MAX_REPORT_SECONDS, type ActivityKind } from "@/lib/shared/mastery";
 import type { BookId } from "@/lib/shared/types";
 import type { PlaceStore } from "./place";
 
@@ -30,16 +30,28 @@ export function useActivity(bookId: BookId, kind: ActivityKind, spot: PlaceStore
       lastUse = Date.now();
     };
     const send = () => {
-      for (const [name, seconds] of Object.entries(pending) as [ActivityKind, number][]) {
-        if (!seconds) continue;
+      for (const [name, total] of Object.entries(pending) as [ActivityKind, number][]) {
         delete pending[name];
-        /* keepalive lets a report sent as the page goes still arrive; unlike a beacon it carries the Origin header. */
-        void fetch("/api/activity", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ bookId, kind: name, seconds }),
-          keepalive: true,
-        }).catch(() => {});
+        /* The server takes at most MAX_REPORT_SECONDS in one report, so a long backlog goes out in parts. */
+        for (let left = total; left > 0; left -= MAX_REPORT_SECONDS) {
+          const seconds = Math.min(left, MAX_REPORT_SECONDS);
+          /* keepalive lets a report sent as the page goes still arrive; unlike a beacon it carries the Origin header. */
+          void fetch("/api/activity", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ bookId, kind: name, seconds }),
+            keepalive: true,
+          })
+            .then((response) => {
+              /* The server refused the report itself, such as for a forgotten book. The same report would be refused again, so drop it. */
+              if (response.ok || (response.status >= 400 && response.status < 500 && response.status !== 408 && response.status !== 429)) return;
+              throw new Error("not saved");
+            })
+            /* A report that failed in transport or on the server is kept, so the next one carries its seconds. */
+            .catch(() => {
+              pending[name] = (pending[name] ?? 0) + seconds;
+            });
+        }
       }
     };
     const tick = setInterval(() => {

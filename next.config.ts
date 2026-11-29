@@ -9,11 +9,11 @@ const nextConfig: NextConfig = {
   output: "standalone",
   /* Build output and downloaded models never belong in the server bundle, whatever a path call looks like. */
   outputFileTracingExcludes: { "*": ["./dist-app/**", "./models/**", "./data/**"] },
-  /* Read by path at run time, so tracing cannot see them. */
+  /* Read by path at run time, so tracing cannot see them. The darwin glob takes the package for the build host (arm64 or x64). */
   outputFileTracingIncludes: {
     "/api/books/\\[bookId\\]/cards": ["./lib/server/cards/prompt.md"],
-    "/api/speech/transcribe": ["./lib/server/speech-process.cjs", "./node_modules/sherpa-onnx-node/**", "./node_modules/sherpa-onnx-darwin-arm64/**"],
-    "/api/voice/say": ["./lib/server/voice-process.cjs", "./lib/server/voice-text.cjs", "./node_modules/sherpa-onnx-node/**", "./node_modules/sherpa-onnx-darwin-arm64/**"],
+    "/api/speech/transcribe": ["./lib/server/speech-process.cjs", "./node_modules/sherpa-onnx-node/**", "./node_modules/sherpa-onnx-darwin-*/**"],
+    "/api/voice/say": ["./lib/server/voice-process.cjs", "./lib/server/voice-text.cjs", "./node_modules/sherpa-onnx-node/**", "./node_modules/sherpa-onnx-darwin-*/**"],
     "/api/books/\\[bookId\\]/cover": [
       "./node_modules/pdfjs-dist/legacy/build/pdf.worker.mjs",
       "./node_modules/pdfjs-dist/standard_fonts/**",

@@ -104,6 +104,16 @@ npm run app:build
 
 The disk image lands in `dist-app/`, as `Margo-0.1.0-arm64.dmg`. It is for Apple silicon Macs. Open it and drag Margo to Applications.
 
+### Build for an Intel Mac
+
+`npm run app:build` makes the Apple silicon (arm64) disk image only. Build the Intel (x64) image on its own install, so the native speech and canvas packages match the chip:
+
+```bash
+arch -x86_64 zsh -c 'npm ci && npm run app:build:x64'
+```
+
+The script stops with a message when Node is not x64. Use a clean checkout or a separate `node_modules` for this. The disk image is `Margo-0.1.0.dmg` in `dist-app/`. Do not use a universal build: it fails on the native files. The app opens on macOS 13 and later. Voice input needs macOS 14 (arm64) or macOS 15 (x64). On an older macOS, voice fails and the rest of the app works.
+
 The first time, macOS says it can't verify the developer. Right-click the app and choose Open, then Open again. Or go to System Settings, then Privacy & Security, scroll down and choose Open Anyway.
 
 How it works:

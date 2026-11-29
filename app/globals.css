@@ -174,10 +174,10 @@
   --elevation-chip: 0 0 0 1px rgba(0, 0, 0, 0.05), 0 1px 2px rgba(0, 0, 0, 0.08);
   --elevation-raised: 0 1px 2px rgba(0, 0, 0, 0.04), 0 2px 6px -1px rgba(0, 0, 0, 0.06);
   --code-keyword: #7c3aed;
-  --code-string: #3f7d20;
+  --code-string: #356b1a;
   --code-number: #b4440f;
   --code-title: #1d5fbf;
-  --code-comment: #6b6b74;
+  --code-comment: #5f5f68;
 }
 
 /* Book text colours only the EPUB's frame reads, so no utility needs them.

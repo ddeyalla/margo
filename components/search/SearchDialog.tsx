@@ -46,7 +46,7 @@ function Snippet({ text, marks }: { text: string; marks: SearchHit["marks"] }) {
 
 const indexingLine = ({ ready, total, failed }: SearchResults["indexing"]) => {
   const left = total - ready - failed;
-  if (left > 0) return `Reading ${left} of ${total} ${total === 1 ? "book" : "books"} for search. Their highlights, notes and cards are searched already.`;
+  if (left > 0) return `Reading ${ready + failed} of ${total} ${total === 1 ? "book" : "books"} for search. Their highlights, notes and cards are searched already.`;
   if (failed > 0) return `${failed} ${failed === 1 ? "book's" : "books'"} text couldn't be read; only what you saved there is searched.`;
   return null;
 };
@@ -74,6 +74,10 @@ export function SearchDialog({ currentBookId, onClose, onPick }: { currentBookId
     () => results?.books.flatMap((book) => book.chapters.flatMap((chapter) => chapter.hits.map((hit) => ({ book, hit })))) ?? [],
     [results],
   );
+
+  /* Rows can be picked only while the results list is the view on screen, and `active` stays inside it. */
+  const pickable = useMemo(() => (error || !query.trim() ? [] : rows), [error, query, rows]);
+  const current = Math.min(active, Math.max(pickable.length - 1, 0));
 
   const indexing = results?.indexing;
   const unfinished = !!indexing && indexing.ready + indexing.failed < indexing.total;
@@ -106,18 +110,19 @@ export function SearchDialog({ currentBookId, onClose, onPick }: { currentBookId
 
   /* While books are still being read, ask again now and then, so their text joins the results. */
   useEffect(() => {
-    if (!unfinished) return;
+    if (!unfinished || loading) return;
     const timer = setTimeout(() => setTick((current) => current + 1), POLL_MS);
     return () => clearTimeout(timer);
-  }, [unfinished, results]);
+    /* `loading` is a dependency so a failed request, which changes nothing else, still schedules the next look. */
+  }, [unfinished, results, loading]);
 
   const pick = (row: Row | undefined) => {
     if (row) onPick(row.book, row.hit);
   };
 
   useEffect(() => {
-    document.getElementById(`${listId}-${active}`)?.scrollIntoView({ block: "nearest" });
-  }, [active, listId]);
+    document.getElementById(`${listId}-${current}`)?.scrollIntoView({ block: "nearest" });
+  }, [current, listId]);
 
   const shown = query.trim();
   let index = -1;
@@ -134,19 +139,19 @@ export function SearchDialog({ currentBookId, onClose, onPick }: { currentBookId
           ref={inputRef}
           autoFocus
           role="combobox"
-          aria-expanded={rows.length > 0}
+          aria-expanded={pickable.length > 0}
           aria-controls={listId}
-          aria-activedescendant={rows.length ? `${listId}-${active}` : undefined}
+          aria-activedescendant={pickable.length ? `${listId}-${current}` : undefined}
           aria-autocomplete="list"
           value={query}
           onChange={(event) => setQuery(event.target.value)}
           onKeyDown={(event) => {
             if (event.key === "ArrowDown" || event.key === "ArrowUp") {
               event.preventDefault();
-              if (rows.length) setActive((current) => (current + (event.key === "ArrowDown" ? 1 : rows.length - 1)) % rows.length);
+              if (pickable.length) setActive((at) => (Math.min(at, pickable.length - 1) + (event.key === "ArrowDown" ? 1 : pickable.length - 1)) % pickable.length);
             } else if (event.key === "Enter" && !event.nativeEvent.isComposing) {
               event.preventDefault();
-              pick(rows[active]);
+              pick(pickable[current]);
             }
           }}
           placeholder="Search every book, highlight, note and card"
@@ -190,12 +195,12 @@ export function SearchDialog({ currentBookId, onClose, onPick }: { currentBookId
                         key={row}
                         id={`${listId}-${row}`}
                         role="option"
-                        aria-selected={row === active}
+                        aria-selected={row === current}
                         onMouseMove={() => setActive(row)}
                         onClick={() => pick({ book, hit })}
                         className={clsx(
                           "mx-1.5 flex cursor-default items-start gap-2 rounded-lg px-2.5 py-1.5",
-                          row === active ? "bg-tint-strong" : "",
+                          row === current ? "bg-tint-strong" : "",
                         )}
                       >
                         <span title={KIND_LABELS[hit.kind]} className="mt-[3px] flex shrink-0 text-dim [&>svg]:size-3.5">

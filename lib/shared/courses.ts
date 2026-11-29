@@ -19,6 +19,11 @@ export interface CourseBook {
 export interface CourseChapter {
   title: string;
   inBook: boolean;
+  /**
+   * True when the book's chapter list is not known (no table of contents read yet), so `inBook` is false only
+   * because nobody could look. Show "not in your copy" only when `inBook` is false and this is not set.
+   */
+  unchecked?: true;
 }
 
 export interface CourseReading {
@@ -95,7 +100,7 @@ export const ROADMAP_FENCE = /```roadmap\s*\n([\s\S]*?)(?:\n```|$)/;
 /** The answer's words without its roadmap fence, for showing. */
 export const withoutRoadmap = (text: string): string => text.replace(ROADMAP_FENCE, "").trim();
 
-const LIMITS = { units: 16, books: 16, chapters: 40, concepts: 12, text: 300 } as const;
+const LIMITS = { units: 16, books: 16, chapters: 40, concepts: 12, readings: 200, text: 300 } as const;
 
 const text = (value: unknown, max: number = LIMITS.text): string | null => {
   if (typeof value !== "string") return null;
@@ -153,7 +158,7 @@ export const parseRoadmap = (answer: string): DraftRoadmap | string | null => {
     const title = text(unit.title);
     if (!title) return 'Every unit needs a "title".';
     const readings: DraftRoadmap["units"][number]["readings"] = [];
-    for (const reading of Array.isArray(unit.readings) ? unit.readings : []) {
+    for (const reading of (Array.isArray(unit.readings) ? unit.readings : []).slice(0, LIMITS.readings)) {
       const r = (reading ?? {}) as Record<string, unknown>;
       const book = text(r.book, 40);
       if (!book || !books.some((b) => b.key === book)) return `A reading in "${title}" names a book key that isn't in "books".`;
@@ -174,7 +179,24 @@ export const parseRoadmap = (answer: string): DraftRoadmap | string | null => {
 };
 
 /** Letters and digits only, lowercased, so punctuation, case and spacing don't matter. */
-export const squashed = (value: string) => value.normalize("NFKD").toLowerCase().replace(/[^a-z0-9]+/g, "");
+export const squashed = (value: string) =>
+  value.normalize("NFKD").replace(/\p{M}+/gu, "").toLowerCase().replace(/[^\p{L}\p{N}]+/gu, "");
+
+/** The runs of digits in a name, in order ("Chapter 4" gives ["4"]). */
+const digitRuns = (value: string): string[] => value.normalize("NFKD").match(/\p{Nd}+/gu) ?? [];
+
+/** The chapter number of a label: the number after "chapter" or "ch.", else the first number. */
+const chapterNumber = (value: string): string | undefined => {
+  const text = value.normalize("NFKD");
+  return /(?<![\p{L}])(?:chapter|ch)\.?\s*(\p{Nd}+)/iu.exec(text)?.[1] ?? digitRuns(text)[0];
+};
+
+/** False when both names carry numbers and the chapter numbers differ ("Chapter 4" and "Chapter 5"; "Part 2, Chapter 5" and "Chapter 5" agree). */
+const numbersAgree = (a: string, b: string): boolean => {
+  const left = chapterNumber(a);
+  const right = chapterNumber(b);
+  return left === undefined || right === undefined || left === right;
+};
 
 /** How alike two names are, from 0 to 1: the Dice coefficient of their letter pairs. */
 export const similarity = (a: string, b: string): number => {
@@ -203,9 +225,16 @@ const mainTitle = (title: string) => title.split(/[:(]| [-–—] /)[0];
 export const matchBook = (planned: { title: string; author: string | null }, library: readonly LibraryEntry[]): LibraryEntry | null => {
   let best: LibraryEntry | null = null;
   let bestScore = 0;
+  let bestAuthor = 0;
   for (const entry of library) {
-    const score = Math.max(similarity(planned.title, entry.title), similarity(mainTitle(planned.title), mainTitle(entry.title)));
-    if (score > bestScore) [best, bestScore] = [entry, score];
+    // Two titles with different volume or edition numbers are different books. The main title counts only for the same volume.
+    const [wantRuns, haveRuns] = [digitRuns(planned.title).join(","), digitRuns(entry.title).join(",")];
+    if (wantRuns && haveRuns && wantRuns !== haveRuns) continue;
+    const sameVolume = !wantRuns || !haveRuns || wantRuns === haveRuns;
+    const score = Math.max(similarity(planned.title, entry.title), sameVolume ? similarity(mainTitle(planned.title), mainTitle(entry.title)) : 0);
+    // The author breaks a tie between books with the same title.
+    const author = planned.author && entry.author ? similarity(planned.author, entry.author) : 0;
+    if (score > bestScore || (score === bestScore && score > 0 && author > bestAuthor)) [best, bestScore, bestAuthor] = [entry, score, author];
   }
   return bestScore >= 0.85 ? best : null;
 };
@@ -213,20 +242,27 @@ export const matchBook = (planned: { title: string; author: string | null }, lib
 /**
  * The book's own label for a planned chapter: the same label, or one that starts with it ("Chapter 3" for
  * "Chapter 3: Outcomes"), or failing that the closest one. Null when nothing is close.
+ * A label with a different number never matches ("Chapter 4" is not "Chapter 5" or "Chapter 40").
  */
-export const matchChapter = (planned: string, chapters: readonly string[]): string | null => {
+export const matchChapter = (plannedLabel: string, chapters: readonly string[]): string | null => {
+  // "Part 2, Chapter 5" names the same chapter as "Chapter 5", when a chapter number follows.
+  const planned = plannedLabel.replace(/^\s*part\s+\p{Nd}+\s*[,:.\-–—]?\s*(?=(?:chapter|ch)\b)/iu, "");
   const want = squashed(planned);
   if (!want) return null;
   const exact = chapters.find((chapter) => squashed(chapter) === want);
   if (exact) return exact;
-  const prefixed = chapters.filter((chapter) => {
+  const candidates = chapters.filter((chapter) => numbersAgree(planned, chapter));
+  const prefixed = candidates.filter((chapter) => {
     const have = squashed(chapter);
-    return have.length > 0 && (have.startsWith(want) || want.startsWith(have)) && Math.min(have.length, want.length) >= 6;
+    if (have.length === 0 || Math.min(have.length, want.length) < 6) return false;
+    const [short, long] = have.length < want.length ? [have, want] : [want, have];
+    // After the shared start, a digit would make a longer number ("chapter1" and "chapter10").
+    return long.startsWith(short) && !/\p{Nd}/u.test(long[short.length] ?? "");
   });
   if (prefixed.length === 1) return prefixed[0];
   let best: string | null = null;
   let bestScore = 0;
-  for (const chapter of chapters) {
+  for (const chapter of candidates) {
     const score = similarity(planned, chapter);
     if (score > bestScore) [best, bestScore] = [chapter, score];
   }
@@ -262,7 +298,7 @@ export const resolveRoadmap = (draft: DraftRoadmap, library: readonly LibraryEnt
         book: reading.book,
         chapters: reading.chapters.flatMap((title) => {
           const label = chapters && matchChapter(title, chapters);
-          const chapter = label ? { title: label, inBook: true } : { title, inBook: false };
+          const chapter: CourseChapter = label ? { title: label, inBook: true } : chapters ? { title, inBook: false } : { title, inBook: false, unchecked: true };
           if (seen.has(chapter.title)) return [];
           seen.add(chapter.title);
           return [chapter];
