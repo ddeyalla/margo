@@ -1,0 +1,60 @@
+// @vitest-environment jsdom
+import { act, createElement, createRef, type Ref } from "react";
+import { createRoot, type Root } from "react-dom/client";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { createLazyHandle, type MarkdownEditorHandle } from "@/components/notes/editor/lazyHandle";
+import { MarkdownEditor } from "@/components/notes/editor/MarkdownEditor";
+import type { EditorHost } from "@/components/notes/editor/host";
+
+(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+/* jsdom has no layout. CodeMirror measures with these, so give them empty answers. */
+Range.prototype.getClientRects ??= () => [] as unknown as DOMRectList;
+Range.prototype.getBoundingClientRect ??= () => new DOMRect();
+
+const host = {} as EditorHost;
+let root: Root | null = null;
+let box: HTMLElement | null = null;
+
+const mount = (props: { initialText: string; handle: Ref<MarkdownEditorHandle>; onChange?: (text: string) => void }) => {
+  box = document.createElement("div");
+  document.body.append(box);
+  root = createRoot(box);
+  act(() => root!.render(createElement(MarkdownEditor, { host, label: "Note", onChange: () => undefined, ...props })));
+};
+
+afterEach(() => {
+  act(() => root?.unmount());
+  box?.remove();
+  root = null;
+  box = null;
+});
+
+describe("the real editor with its handle", () => {
+  it("has a view the moment the handle is given out: getText is never empty for a note with text", () => {
+    const seen: string[] = [];
+    const handle = (real: MarkdownEditorHandle | null) => {
+      if (real) seen.push(real.getText());
+    };
+    mount({ initialText: "old text", handle });
+    expect(seen.length).toBeGreaterThan(0);
+    expect(seen.every((text) => text === "old text")).toBe(true);
+  });
+
+  it("applies a setText that was queued before mount, and reports no edit for it", () => {
+    const { handle, attach } = createLazyHandle("old text");
+    handle.setText("fresh from disk");
+    expect(handle.getText()).toBe("fresh from disk");
+    const onChange = vi.fn();
+    mount({ initialText: "old text", handle: attach, onChange });
+    expect(handle.getText()).toBe("fresh from disk");
+    expect(onChange).not.toHaveBeenCalled();
+  });
+
+  it("works through a plain ref too", () => {
+    const ref = createRef<MarkdownEditorHandle>();
+    mount({ initialText: "abc", handle: ref });
+    expect(ref.current?.getText()).toBe("abc");
+    act(() => ref.current?.setText("xyz"));
+    expect(ref.current?.getText()).toBe("xyz");
+  });
+});
