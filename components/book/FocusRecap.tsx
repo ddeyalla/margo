@@ -39,6 +39,8 @@ export function FocusRecap({
       closeLabel="Skip"
       veiled
       lightDismiss={false}
+      /* Words written from memory stay when Esc is pressed in the field. */
+      typingKeepsEscape
       onClose={onSkip}
     >
       <form
@@ -51,6 +53,7 @@ export function FocusRecap({
         <p className="text-body text-fog">What are the two ideas worth keeping? Write them from memory; the tutor will check them against the book.</p>
         <textarea
           data-autofocus
+          aria-label="The two ideas worth keeping, from memory"
           rows={4}
           value={text}
           onChange={(event) => setText(event.target.value)}

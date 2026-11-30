@@ -21,18 +21,22 @@ afterEach(() => {
 });
 
 describe("ModalDialog opener", () => {
-  it("gives focus back to the given opener when a field inside it had focus first", async () => {
+  it("gives focus back to the given opener, not to the field that held focus when the dialog first rendered", async () => {
     host = document.createElement("div");
     document.body.append(host);
     const button = document.createElement("button");
     host.append(button);
+    /* The field is outside the dialog and holds focus before the dialog first renders. Without the `opener` prop, the dialog would read it as its opener. */
+    const field = document.createElement("input");
+    host.append(field);
+    field.focus();
+    expect(document.activeElement).toBe(field);
     const mount = document.createElement("div");
     host.append(mount);
-    button.focus();
     root = createRoot(mount);
-    /* The input takes focus as it mounts, so the first render sees it and not the button. */
-    const Field = () => h("input", { ref: (node: HTMLInputElement | null) => node?.focus() });
-    await act(async () => root!.render(h(ModalDialog, { opener: button, onClose() {} }, h(Field))));
+    await act(async () => root!.render(h(ModalDialog, { opener: button, onClose() {} }, h("p", null, "Body"))));
+    /* The field goes away, as the plain search box does when the real dialog replaces it. Then the dialog closes. */
+    field.remove();
     await act(async () => root!.render(null));
     await act(async () => void (await Promise.resolve()));
     expect(document.activeElement).toBe(button);

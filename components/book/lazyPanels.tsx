@@ -71,7 +71,9 @@ export const GoDeeperSheet = lazySheet(loadDeeper, (props) => props.study.close)
 export const FocusRecap = lazySheet(loadRecap, (props) => props.onSkip);
 
 /** The plain search box. It takes the keys typed before the dialog loads, and the dialog starts from them. */
-function SearchShell({ opener, onType, onClose }: { opener: HTMLElement | null; onType(typed: TypedAhead): void; onClose(): void }) {
+function SearchShell({ opener, failed, onType, onRetry, onClose }: { opener: HTMLElement | null; failed: boolean; onType(typed: TypedAhead): void; onRetry(): void; onClose(): void }) {
+  /* Read from the field itself at each change and each move of the caret, so the dialog starts from the real selection. */
+  const hand = (field: HTMLInputElement) => onType({ value: field.value, caret: field.selectionStart ?? field.value.length, end: field.selectionEnd ?? undefined });
   return (
     <ModalDialog
       aria-label="Search the library"
@@ -84,22 +86,33 @@ function SearchShell({ opener, onType, onClose }: { opener: HTMLElement | null; 
         <input
           data-autofocus
           aria-label="Search the library"
-          onChange={(event) => onType({ value: event.target.value, caret: event.target.selectionStart ?? event.target.value.length })}
+          onChange={(event) => hand(event.currentTarget)}
+          onSelect={(event) => hand(event.currentTarget)}
           placeholder="Search every book, highlight, note and card"
           className="h-12 min-w-0 flex-1 bg-transparent text-callout text-paper outline-none placeholder:text-dim"
         />
       </div>
+      {failed ? (
+        <p role="status" className="flex items-center gap-2 px-4 py-3 text-label text-dim">
+          Search did not load. Your text is kept.
+          <button type="button" onClick={onRetry} className="underline hover:text-paper">
+            Retry
+          </button>
+        </p>
+      ) : null}
     </ModalDialog>
   );
 }
 
-/** The library search. A plain box shows while its code loads, and keeps what the reader types. */
+/** The library search. A plain box shows while its code loads, and keeps what the reader types. If the load fails, it says so and offers Retry. */
 export function SearchDialog(props: Omit<ComponentProps<typeof SearchDialogView>, "typed" | "opener">) {
-  const { value: Loaded } = useLoader(loadSearch);
+  const { value: Loaded, failed } = useLoader(loadSearch);
   const [typed, setTyped] = useState<TypedAhead | undefined>();
+  /* The same text and selection keep the old object, so a key that moves nothing does not render again. */
+  const type = (next: TypedAhead) => setTyped((last) => (last && last.value === next.value && last.caret === next.caret && last.end === next.end ? last : next));
   /* Read once, before the shell's input mounts and takes focus. Both dialogs give focus back to this element when search closes. */
   const [opener] = useState(focusedElement);
-  return Loaded ? <Loaded {...props} typed={typed} opener={opener} /> : <SearchShell opener={opener} onType={setTyped} onClose={props.onClose} />;
+  return Loaded ? <Loaded {...props} typed={typed} opener={opener} /> : <SearchShell opener={opener} failed={failed} onType={type} onRetry={prefetchSearch} onClose={props.onClose} />;
 }
 
 /** Starts loading the search, such as when ⌘ or Ctrl goes down. */

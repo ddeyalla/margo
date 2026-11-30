@@ -101,7 +101,9 @@ export function useTutor(bookId: BookId, initialThreads: Thread[], initialActive
   const fixDiagrams = async (thread: Thread) => {
     const answer = thread.messages.at(-1);
     if (!answer) return;
-    /* The diagram code is only needed when an answer has diagrams, so it loads here and not with the page. A failed load leaves the answer as it is. */
+    /* The diagram code is only needed when an answer has diagrams, so it loads here and not with the page. A failed load leaves the answer as it is.
+       The test is cheap and may say yes for a word in prose; `repairDiagrams` then finds no fence and stops. */
+    if (!/mermaid/i.test(answer.content)) return;
     const mermaid = await import("./mermaid").catch(() => null);
     const content = await mermaid?.repairDiagrams(bookId, thread.id, answer);
     if (content == null) return;

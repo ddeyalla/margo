@@ -1,8 +1,11 @@
 "use client";
 
-import { memo, useImperativeHandle, useLayoutEffect, useRef, type ComponentProps, type Ref } from "react";
+import clsx from "clsx";
+import { Button } from "@/components/ui";
+import { memo, useEffect, useImperativeHandle, useLayoutEffect, useRef, useState, type ComponentProps, type Ref } from "react";
 import type { HighlightMenu as HighlightMenuView } from "@/components/annotations/HighlightMenu";
 import type { SelectionToolbar as SelectionToolbarView, SelectionToolbarHandle } from "@/components/reader/SelectionToolbar";
+import type { OpeningNotice as OpeningNoticeView } from "./OpeningNotice";
 import type { TocDrawer as TocDrawerView } from "./TocDrawer";
 import type { SelectionRect } from "@/components/reader/types";
 import { createLoader, preloadWhenIdle, useLoader } from "@/components/ui/lazyLoad";
@@ -25,20 +28,54 @@ export const HighlightMenu = lazyView<ComponentProps<typeof HighlightMenuView>>(
 export const ReadAloudBar = lazyView(loadReadAloud);
 export const BoardPane = lazyView(loadBoardPane, <div aria-hidden className="h-full w-full" />);
 export const QuizNotice = lazyView(loadQuizNotice);
-export const OpeningNotice = lazyView(loadOpeningNotice);
+/**
+ * The opening notice. If its code cannot load, nothing shows, and the notice must not stay held: the held copy would
+ * keep the quiz notice away. So a failed load closes it, and then ends its exit as the real notice would.
+ */
+export function OpeningNotice(props: ComponentProps<typeof OpeningNoticeView>) {
+  const { value: Loaded, failed } = useLoader(loadOpeningNotice);
+  const { leaving, onClose, onLeft } = props;
+  useEffect(() => {
+    if (Loaded || !failed) return;
+    if (leaving) onLeft();
+    else onClose();
+  }, [Loaded, failed, leaving, onClose, onLeft]);
+  return Loaded ? <Loaded {...props} /> : null;
+}
 export const GlanceCard = lazyView(loadGlance);
 /** Memo, as the drawer is: the page re-renders often and the drawer reads the reading place from its own store. */
 export const TocDrawer = memo(function TocDrawer(props: ComponentProps<typeof TocDrawerView>) {
   /* It loads as the page mounts, so a column restored open starts at once. Until it arrives, the column shows its heading and keeps its width. */
-  const { value: Loaded } = useLoader(loadToc);
-  if (Loaded) return <Loaded {...props} />;
-  return props.docked && props.open ? (
-    <nav aria-label="Chapters" aria-busy className="flex h-full w-[var(--toc-width)] flex-col pr-2">
+  const { value: Loaded, failed } = useLoader(loadToc);
+  const { open } = props;
+  /* The reader opened the chapters while the code was on its way. The drawer then takes the keys, as it does when it is open already. A column restored open does not. */
+  const [asked, setAsked] = useState(false);
+  const [wasOpen, setWasOpen] = useState(open);
+  if (open !== wasOpen) {
+    setWasOpen(open);
+    setAsked(open && !Loaded);
+  }
+  /* An open request after a failed load is a new try. */
+  useEffect(() => {
+    if (open && loadToc.state().failed) loadToc.preload();
+  }, [open]);
+  if (Loaded) return <Loaded {...props} focusOnOpen={asked} />;
+  if (!open || !(props.docked || failed)) return null;
+  return (
+    <nav aria-label="Chapters" aria-busy={!failed} className={clsx("flex flex-col pr-2", props.docked ? "h-full w-[var(--toc-width)]" : "absolute inset-y-0 left-0 z-30 w-[min(var(--toc-width),calc(100%-48px))] rounded-r-xl bg-panel shadow-dialog")}>
       <div className="flex h-11 shrink-0 items-center pl-3">
         <h2 className="text-section text-paper">Chapters</h2>
       </div>
+      {failed ? (
+        <div role="status" className="flex flex-col items-start gap-2 px-3 text-label text-dim">
+          The chapters did not load.
+          <Button size="sm" onClick={() => loadToc.preload()}>
+            Retry
+          </Button>
+        </div>
+      ) : null}
     </nav>
-  ) : null;
+  );
 });
 
 type ToolbarProps = Omit<ComponentProps<typeof SelectionToolbarView>, "ref"> & { ref: Ref<SelectionToolbarHandle> };

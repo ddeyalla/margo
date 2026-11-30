@@ -124,7 +124,10 @@ export function BookWorkspace({
   }, [book.id]);
 
   const { providers, current: provider, choose: chooseProvider, models, chooseModel, unavailable } = useProviders(saved.provider, saved.models);
-  const annotations = useAnnotations(book.id, { highlights: initialState.highlights, notes: initialState.notes }, readerRef);
+  /* Goes up each time the reader mounts. Its code can arrive after the first render, and the saved highlights are drawn then. */
+  const [readerAttached, setReaderAttached] = useState(0);
+  const attachReader = useCallback(() => setReaderAttached((n) => n + 1), []);
+  const annotations = useAnnotations(book.id, { highlights: initialState.highlights, notes: initialState.notes }, readerRef, readerAttached);
   const cards = useCards(book.id, initialState.cardSets, saved.dailyLoad);
   const quizzes = useQuizzes({ bookId: book.id, initial: initialState.quizzes, initialSkips: initialState.quizSkips, courses, spot, toc, provider });
   /* The chapter being read, as a board made now is about: the Course's chapter when a Course reads this book. */
@@ -578,6 +581,7 @@ export function BookWorkspace({
                     {book.format === "epub" ? (
                       <LazyEpubReader
                         {...readerProps}
+                        onAttach={attachReader}
                         theme={pageTheme(epubTheme)}
                         boldStarts={settings.boldStarts}
                         font={previewFont === undefined ? settings.readingFont : previewFont}
@@ -588,7 +592,7 @@ export function BookWorkspace({
                         glanceMode={glanceMode}
                       />
                     ) : (
-                      <LazyPdfReader {...readerProps} />
+                      <LazyPdfReader {...readerProps} onAttach={attachReader} />
                     )}
                     {glance ? <GlanceCard key={`${glance.term}|${glance.sentence}`} bookId={book.id} ask={glance} /> : null}
                     {glanceMode && book.format === "epub" ? (

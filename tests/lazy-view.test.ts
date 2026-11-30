@@ -3,28 +3,31 @@ import { createElement as h, type ComponentType } from "react";
 import { createRoot } from "react-dom/client";
 import { act } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { createLoader } from "@/components/ui/lazyLoad";
+import { createLoader, useLoader } from "@/components/ui/lazyLoad";
 import { deferTrigger, lazyView, shellHandlers, type ShellProps } from "@/components/ui/lazyView";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
-let container: HTMLDivElement | null = null;
-let root: ReturnType<typeof createRoot> | null = null;
+/* Every mount, so that each is cleaned up, also when a test mounts twice. */
+const mounted: { root: ReturnType<typeof createRoot>; container: HTMLDivElement }[] = [];
 const mount = async (element: ReturnType<typeof h>) => {
-  container = document.createElement("div");
+  const container = document.createElement("div");
   document.body.append(container);
-  root = createRoot(container);
-  await act(async () => root!.render(element));
+  const root = createRoot(container);
+  mounted.push({ root, container });
+  await act(async () => root.render(element));
   return { root, container };
 };
 afterEach(() => {
   /* Unmounting takes the loaders off the shared idle list. */
-  act(() => root?.unmount());
-  root = null;
-  container?.remove();
-  container = null;
+  for (const { root, container } of mounted.splice(0)) {
+    act(() => root.unmount());
+    container.remove();
+  }
   vi.useRealTimers();
 });
+
+const press = (target: HTMLElement, type: "pointerdown" | "pointerup") => target.dispatchEvent(new MouseEvent(type, { bubbles: true, button: 0 }));
 
 const deferred = <T,>() => {
   let resolve!: (value: T) => void;
@@ -60,15 +63,39 @@ describe("deferTrigger", () => {
     expect(container.querySelector("#trigger")?.getAttribute("data-open")).toBe("true");
   });
 
-  it("opens when the code arrives inside a press, before the click", async () => {
+  it("keeps the plain trigger through a press, so the code that arrives inside it ends open", async () => {
     const gate = deferred<typeof Full>();
     const Trigger = deferTrigger(createLoader(() => gate.promise), Shell);
     const { container } = await mount(h(Trigger, { label: "Aa" }));
-    await act(async () =>
-      void container.querySelector<HTMLElement>("#trigger")!.dispatchEvent(new MouseEvent("pointerdown", { bubbles: true, button: 0 })),
-    );
+    await act(async () => press(container.querySelector<HTMLElement>("#trigger")!, "pointerdown"));
     await act(async () => gate.resolve(Full));
+    /* The code is in, but the press is not over: the click must still land on the plain trigger. */
+    expect(container.querySelector("[data-shell]")).not.toBeNull();
+    await act(async () => {
+      press(container.querySelector<HTMLElement>("#trigger")!, "pointerup");
+      container.querySelector<HTMLElement>("#trigger")!.click();
+    });
+    await vi.waitFor(() => expect(container.querySelector("[data-shell]")).toBeNull());
     expect(container.querySelector("#trigger")?.getAttribute("data-open")).toBe("true");
+  });
+
+  it("swaps when a press ends with no click, such as a drag away", async () => {
+    const gate = deferred<typeof Full>();
+    const Trigger = deferTrigger(createLoader(() => gate.promise), Shell);
+    const { container } = await mount(h(Trigger, { label: "Aa" }));
+    await act(async () => press(container.querySelector<HTMLElement>("#trigger")!, "pointerdown"));
+    await act(async () => gate.resolve(Full));
+    await act(async () => press(document.body, "pointerup"));
+    await vi.waitFor(() => expect(container.querySelector("[data-shell]")).toBeNull());
+  });
+
+  it("tells the plain trigger when the load failed", async () => {
+    const seen: boolean[] = [];
+    const Watching: ComponentType<Props & ShellProps> = (props) => (seen.push(props.failed), h(Shell, props));
+    const Trigger = deferTrigger(createLoader<typeof Full>(async () => Promise.reject(new Error("offline"))), Watching);
+    const { container } = await mount(h(Trigger, { label: "Aa" }));
+    await act(async () => container.querySelector<HTMLElement>("#trigger")!.click());
+    expect(seen.at(-1)).toBe(true);
   });
 
   it("ignores a press with another button, and a press on the real trigger", async () => {
@@ -78,11 +105,13 @@ describe("deferTrigger", () => {
     await act(async () =>
       void container.querySelector<HTMLElement>("#trigger")!.dispatchEvent(new MouseEvent("pointerdown", { bubbles: true, button: 2 })),
     );
+    await act(async () => press(document.body, "pointerup"));
     await act(async () => gate.resolve(Full));
+    await vi.waitFor(() => expect(container.querySelector("[data-shell]")).toBeNull());
     expect(container.querySelector("#trigger")?.getAttribute("data-open")).toBe("false");
-    await act(async () =>
-      void container.querySelector<HTMLElement>("#trigger")!.dispatchEvent(new MouseEvent("pointerdown", { bubbles: true, button: 0 })),
-    );
+    const real = container.querySelector<HTMLElement>("#trigger")!;
+    expect(real.hasAttribute("data-shell")).toBe(false);
+    await act(async () => void real.dispatchEvent(new MouseEvent("pointerdown", { bubbles: true, button: 0 })));
     expect(container.querySelector("#trigger")?.getAttribute("data-open")).toBe("false");
   });
 
@@ -92,9 +121,12 @@ describe("deferTrigger", () => {
     const { container } = await mount(h(Trigger, { label: "Aa" }));
     const trigger = container.querySelector<HTMLElement>("#trigger")!;
     await act(async () => void trigger.dispatchEvent(new MouseEvent("pointerdown", { bubbles: true, button: 0 })));
-    await act(async () => trigger.click());
+    await act(async () => {
+      press(trigger, "pointerup");
+      trigger.click();
+    });
     await act(async () => gate.resolve(Full));
-    expect(container.querySelector("#trigger")?.getAttribute("data-open")).toBe("true");
+    await vi.waitFor(() => expect(container.querySelector("#trigger")?.getAttribute("data-open")).toBe("true"));
   });
 
   it("forgets a click that waited too long", async () => {
@@ -147,5 +179,23 @@ describe("lazyView", () => {
     const second = await mount(h(Broken, { text: "x" }));
     await act(async () => failing.reject(new Error("offline")));
     expect(second.container.querySelector("#wait2")).not.toBeNull();
+  });
+});
+
+describe("useLoader after an earlier failure", () => {
+  it("does not show the old failure to a view that mounts and retries", async () => {
+    const loader = createLoader<ComponentType<Props>>(async () => Promise.reject(new Error("offline")));
+    await loader.load().catch(() => {});
+    expect(loader.state().failed).toBe(true);
+    const seen: boolean[] = [];
+    const View = () => {
+      seen.push(useLoader(loader).failed);
+      return null;
+    };
+    /* A new mount starts its retry, and that retry fails again. */
+    await mount(h(View));
+    /* The first render, before the retry started, is not a failure. */
+    expect(seen[0]).toBe(false);
+    await vi.waitFor(() => expect(seen.at(-1)).toBe(true));
   });
 });

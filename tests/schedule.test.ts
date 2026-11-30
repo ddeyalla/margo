@@ -1,3 +1,5 @@
+import { existsSync, readFileSync, statSync } from "node:fs";
+import { dirname, join, normalize } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { applyReview, intervalLabel, isDue, newSchedule, nextLearningAt, pickCue, previewDue, reviewQueue, studyDay } from "@/lib/shared/schedule";
 import type { CardSet, Cue, Rating } from "@/lib/shared/types";
@@ -130,11 +132,77 @@ describe("scheduler", () => {
   });
 });
 
-describe("queue module", () => {
-  it("has no FSRS import, so the book page loads without it", async () => {
-    const { readFileSync } = await import("node:fs");
-    const source = readFileSync("lib/shared/queue.ts", "utf8");
-    expect(source).not.toMatch(/ts-fsrs/);
-    expect(source).not.toMatch(/from "\.\/schedule"/);
+/* The static imports of a source file, comments and `import type` left out. `import()` is not a static import: it makes its own chunk. */
+const STATIC_IMPORT = /(?:^|\n)\s*(?:import|export)\s+(?!type\b)(?:[^"'`;]*?\s+from\s+)?["']([^"']+)["']/g;
+
+function staticImports(source: string): string[] {
+  const code = source.replace(/\/\*[\s\S]*?\*\//g, "").replace(/(^|[^:])\/\/.*$/gm, "$1");
+  return [...code.matchAll(STATIC_IMPORT)].map((match) => match[1]);
+}
+
+/** The file a local import names, or null for a package. `@/` is the repo root, as in tsconfig. */
+function resolveLocal(from: string, specifier: string): string | null {
+  const base = specifier.startsWith("@/") ? specifier.slice(2) : specifier.startsWith(".") ? join(dirname(from), specifier) : null;
+  if (base === null) return null;
+  const found = ["", ".ts", ".tsx", "/index.ts", "/index.tsx"].map((end) => normalize(base + end)).find((file) => existsSync(file) && statSync(file).isFile());
+  if (!found) throw new Error(`${from} imports ${specifier}, which is not a file`);
+  return found;
+}
+
+/** Every file reachable from `entry` through static imports, and the packages those files import. Returns how the first FSRS file was reached. */
+function reach(entry: string): { files: Set<string>; packages: Set<string>; via: Map<string, string> } {
+  const files = new Set<string>();
+  const packages = new Set<string>();
+  const via = new Map<string, string>();
+  const stack = [entry];
+  while (stack.length) {
+    const file = stack.pop()!;
+    if (files.has(file)) continue;
+    files.add(file);
+    for (const specifier of staticImports(readFileSync(file, "utf8"))) {
+      const local = resolveLocal(file, specifier);
+      if (local === null) packages.add(specifier);
+      else if (!files.has(local)) {
+        if (!via.has(local)) via.set(local, file);
+        stack.push(local);
+      }
+    }
+  }
+  return { files, packages, via };
+}
+
+describe("the import graph", () => {
+  it("finds a static import, whatever its path form, and skips type and dynamic imports", () => {
+    const source = [
+      'import { a } from "@/lib/shared/schedule";',
+      'import type { B } from "./b";',
+      'export * from "./queue";',
+      'export { c } from "../c";',
+      'import "./side";',
+      'const later = import("./later");',
+      '// import { d } from "./commented";',
+      '/* import { e } from "./block"; */',
+      "import {",
+      "  f,",
+      '} from "ts-fsrs";',
+    ].join("\n");
+    expect(staticImports(source)).toEqual(["@/lib/shared/schedule", "./queue", "../c", "./side", "ts-fsrs"]);
+  });
+
+  /* These files are in the book page's first load. The FSRS library and its scheduler belong to a card rating, which loads on demand. */
+  it.each([
+    "lib/shared/queue.ts",
+    "lib/shared/boards.ts",
+    "components/book/useOpeningNotice.ts",
+    "components/book/BookWorkspace.tsx",
+  ])("%s reaches neither ts-fsrs nor lib/shared/schedule.ts through static imports", (entry) => {
+    const { files, packages, via } = reach(entry);
+    const chain = (file: string) => {
+      const path = [file];
+      for (let at = via.get(file); at; at = via.get(at)) path.unshift(at);
+      return path.join(" -> ");
+    };
+    expect(packages.has("ts-fsrs"), packages.has("ts-fsrs") ? "ts-fsrs is imported by a file in the graph" : "").toBe(false);
+    expect(files.has(normalize("lib/shared/schedule.ts")), files.has("lib/shared/schedule.ts") ? chain("lib/shared/schedule.ts") : "").toBe(false);
   });
 });

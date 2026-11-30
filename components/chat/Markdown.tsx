@@ -18,8 +18,9 @@ type Tag = keyof JSX.IntrinsicElements;
    a different set of components, so a block keeps its node when it settles and doesn't fade in a second time. */
 const Live = createContext<boolean | "seen">(false);
 
-/* A block that was on screen before the renderer loaded. With no transition, the `@starting-style` fade in globals.css does not run for it. */
-const SEEN_STYLE = { transition: "none" } as const;
+/* A block that was on screen before the renderer loaded carries `data-seen`. `.settle-fade > [data-seen]` in globals.css gives
+   the top-level block no transition, so the `@starting-style` fade does not run for it. Nested elements get no inline style:
+   it would also stop the hover transition of a link. */
 
 /* The text of an answer that was stopped before it finished, or null. Its last fence may never have been closed. */
 const Stopped = createContext<string | null>(null);
@@ -38,7 +39,7 @@ const styled = <T extends Tag>(tag: T, className: string, extra?: JSX.IntrinsicE
     void node;
     const live = useContext(Live);
     const Element = tag as ElementType;
-    return <Element {...extra} {...props} data-live={live === true ? "" : undefined} data-seen={live === "seen" ? "" : undefined} style={live === "seen" ? { ...props.style, ...SEEN_STYLE } : props.style} className={className} />;
+    return <Element {...extra} {...props} data-live={live === true ? "" : undefined} data-seen={live === "seen" ? "" : undefined} className={className} />;
   };
 
 const preClass =
@@ -61,8 +62,8 @@ function Pre(props: JSX.IntrinsicElements["pre"] & ExtraProps) {
   const live = mode === true;
   const stopped = useContext(Stopped);
   const changes = useContext(AnswerBoard);
-  /* A card or a diagram has its own root. A block seen before the renderer came gets the same wrapper without a fade that `styled` gives. */
-  const card = (node: ReactNode) => (mode === "seen" ? <div data-seen="" style={SEEN_STYLE}>{node}</div> : node);
+  /* A card or a diagram has its own root. A block seen before the renderer came gets a wrapper marked `data-seen`, which the stylesheet leaves with no fade. */
+  const card = (node: ReactNode) => (mode === "seen" ? <div data-seen="">{node}</div> : node);
   if (fenceSource(props.node, BOARD_FENCE) !== null) {
     if (live) return <BoardChangesWriting />;
     /* Only the last fence is the answer's changes; an earlier one, superseded, shows as nothing rather than a second card. */

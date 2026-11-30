@@ -26,6 +26,15 @@ describe("createLoader", () => {
     expect(loader.state().failed).toBe(false);
   });
 
+  it("fails the load, and does not throw, when the importer throws at once", async () => {
+    const loader = createLoader<string>(() => {
+      throw new Error("sync");
+    });
+    await expect(loader.load()).rejects.toThrow("sync");
+    expect(loader.state().failed).toBe(true);
+    expect(() => loader.preload()).not.toThrow();
+  });
+
   it("preload never rejects", async () => {
     const loader = createLoader(async () => {
       throw new Error("offline");
@@ -80,7 +89,9 @@ describe("createLoader subscribers", () => {
 });
 
 describe("preloadWhenIdle", () => {
-  afterEach(() => vi.useRealTimers());
+  afterEach(() => {
+    vi.useRealTimers();
+  });
 
   it("starts every loader asked for from one idle callback, and none after a cancel", () => {
     vi.useFakeTimers();
@@ -94,21 +105,20 @@ describe("preloadWhenIdle", () => {
     vi.advanceTimersByTime(10);
     expect(idle).toHaveBeenCalledTimes(1);
     expect([a, b, c].map((m) => m.importer.mock.calls.length)).toEqual([1, 1, 0]);
-    vi.unstubAllGlobals();
   });
 
   it("ignores a cancel from before the idle callback ran", () => {
     vi.useFakeTimers();
     vi.stubGlobal("window", { setTimeout, clearTimeout, requestIdleCallback: (callback: () => void) => setTimeout(callback, 0), cancelIdleCallback: clearTimeout });
-    const [a, b] = [1, 2].map((n) => ({ importer: vi.fn(async () => n) })).map((m) => ({ ...m, loader: createLoader(m.importer) }));
-    const oldCancel = preloadWhenIdle(a.loader);
+    const preload = vi.fn();
+    const loader = { ...createLoader(async () => 1), preload };
+    const oldCancel = preloadWhenIdle(loader);
     vi.advanceTimersByTime(10);
-    expect(a.importer).toHaveBeenCalledTimes(1);
-    /* A newer caller asks after the callback ran. The old cancel must not remove it, or cancel its idle callback. */
-    preloadWhenIdle(b.loader);
+    expect(preload).toHaveBeenCalledTimes(1);
+    /* A newer caller asks for the same loader after the callback ran. The old cancel must not remove it, or cancel its idle callback. */
+    preloadWhenIdle(loader);
     oldCancel();
     vi.advanceTimersByTime(10);
-    expect(b.importer).toHaveBeenCalledTimes(1);
-    vi.unstubAllGlobals();
+    expect(preload).toHaveBeenCalledTimes(2);
   });
 });

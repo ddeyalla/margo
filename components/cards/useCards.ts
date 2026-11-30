@@ -107,13 +107,20 @@ export function useCards(bookId: BookId, initial: CardSet[], initialLoad: DailyL
       /* An edit shows at once. A rating shows at once too when the FSRS code is in. If not, it shows when the code
          arrives; the save waits for that, so the server's answer is never overwritten by it. */
       let shown: Promise<void> = Promise.resolve();
+      /* The set as it was before the rating showed. A failed save puts it back, so a second try rates the same card at the same count. */
+      let before: CardSet | undefined;
+      const showRating = (rate: Parameters<typeof changeCardsWith>[3]) =>
+        setSets((current) => {
+          before ??= current.find((set) => set.id === (next as { setId: string }).setId);
+          return changeCardsWith(current, next, now, rate);
+        });
       if (next.op !== "review") setSets((current) => changeCardsWith(current, next, now, (set) => set));
       else {
         const loaded = loadSchedule.state().value;
-        if (loaded) setSets((current) => changeCardsWith(current, next, now, loaded.applyReview));
+        if (loaded) showRating(loaded.applyReview);
         else
           shown = loadSchedule.load().then(
-            ({ applyReview }) => setSets((current) => changeCardsWith(current, next, now, applyReview)),
+            ({ applyReview }) => showRating(applyReview),
             () => setNotice({ kind: "error", text: "The card scheduler did not load. The rating is still saved." }),
           );
       }
@@ -134,6 +141,9 @@ export function useCards(bookId: BookId, initial: CardSet[], initialLoad: DailyL
           setNotice({ kind: "error", text: error instanceof Error ? error.message : "Saving the change failed." });
           /* The change was shown at once; take the server's cards back so the list shows what was really saved. */
           answer = await fetchSets(bookId);
+          /* If the reload failed too, nothing else takes the rating back. Do it before the caller can try again. */
+          const unrated = before;
+          if (unrated) setSets((current) => current.map((set) => (set.id === unrated.id && set.schedule.reps !== unrated.schedule.reps ? unrated : set)));
         }
         if (--pending.current === 0 && answer) setSets(answer);
         return ok;

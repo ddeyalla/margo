@@ -3,7 +3,7 @@
 import { useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { ArrowUp, Check } from "lucide-react";
-import { LazyMarkdown as Markdown, LazyStreamingMarkdown as StreamingMarkdown, preloadMarkdown, useMarkdownLoaded } from "@/components/chat/LazyMarkdown";
+import { LazyMarkdown as Markdown, LazyStreamingMarkdown as StreamingMarkdown, preloadMarkdown, useMarkdownFailed, useMarkdownLoaded } from "@/components/chat/LazyMarkdown";
 import { useProviders } from "@/components/chat/useProviders";
 import { Button, IconButton, Spinner } from "@/components/ui";
 import { takeLines } from "@/lib/client/chat";
@@ -70,6 +70,7 @@ export function PlanChat({
     void preloadMarkdown();
   }, []);
   const markdownLoaded = useMarkdownLoaded();
+  const markdownFailed = useMarkdownFailed();
   const [savedCount] = useState(initialPlan?.messages.length ?? 0);
   useEffect(() => {
     mounted.current = true;
@@ -82,6 +83,8 @@ export function PlanChat({
   const send = async (text: string) => {
     if (!provider || busy || approving || sending.current || !text.trim()) return;
     sending.current = true;
+    /* A failed load of the Markdown code is tried again with each new message. A load that worked is not asked again. */
+    void preloadMarkdown();
     setError(null);
     following.current = true;
     setStreaming("");
@@ -194,6 +197,14 @@ export function PlanChat({
           </div>
         ),
       )}
+      {markdownFailed ? (
+        <p className="flex items-center gap-2 text-label text-dim">
+          Formatting did not load.
+          <button type="button" onClick={() => void preloadMarkdown()} className="underline hover:text-paper">
+            Retry
+          </button>
+        </p>
+      ) : null}
       {busy ? (
         <div className="flex flex-col gap-2 text-callout leading-relaxed text-prose">
           {streaming ? <StreamingMarkdown text={withoutRoadmap(streaming)} /> : null}

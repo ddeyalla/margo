@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useSyncExternalStore } from "react";
+import { useCallback, useEffect, useRef, useSyncExternalStore } from "react";
 
 /* A small loader for code that loads on demand. It differs from `next/dynamic` in one way that matters here:
    a failed load never throws to an error boundary. The caller reads `failed` and shows its plain fallback.
@@ -27,6 +27,15 @@ export interface Loader<T> {
 
 const WAITING: LoadState<never> = { value: null, failed: false, error: null };
 
+/* An importer that throws at once fails the load like one that rejects. */
+const attempt = <T>(importer: () => Promise<T>): Promise<T> => {
+  try {
+    return Promise.resolve(importer());
+  } catch (error) {
+    return Promise.reject(error);
+  }
+};
+
 export function createLoader<T>(importer: () => Promise<T>): Loader<T> {
   let current: LoadState<T> = WAITING;
   let flight: Promise<T> | null = null;
@@ -39,7 +48,7 @@ export function createLoader<T>(importer: () => Promise<T>): Loader<T> {
     if (current.value !== null) return Promise.resolve(current.value);
     /* A new try after a failure starts from waiting. A view that mounts now must not see the old failure. */
     if (!flight && current.failed) set(WAITING);
-    flight ??= importer().then(
+    flight ??= attempt(importer).then(
       (value) => {
         set({ value, failed: false, error: null });
         return value;
@@ -68,9 +77,17 @@ export function createLoader<T>(importer: () => Promise<T>): Loader<T> {
  * the code is already there. With `start`, the load begins on mount.
  */
 export function useLoader<T>(loader: Loader<T>, start = true): LoadState<T> {
-  const state = useSyncExternalStore(loader.subscribe, loader.state, () => WAITING as LoadState<T>);
+  /* The loader this view has asked to load. Until then, an old failure is not this view's failure: its own load is about to start. */
+  const asked = useRef<Loader<T> | null>(null);
+  const snapshot = useCallback(() => {
+    const current = loader.state();
+    return start && current.failed && asked.current !== loader ? (WAITING as LoadState<T>) : current;
+  }, [loader, start]);
+  const state = useSyncExternalStore(loader.subscribe, snapshot, () => WAITING as LoadState<T>);
   useEffect(() => {
-    if (start) loader.preload();
+    if (!start) return;
+    asked.current = loader;
+    loader.preload();
   }, [loader, start]);
   return state;
 }

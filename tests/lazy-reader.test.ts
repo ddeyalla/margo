@@ -9,7 +9,9 @@ import type { ReaderProps } from "@/components/reader/types";
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
 let container: HTMLDivElement | null = null;
+const roots: ReturnType<typeof createRoot>[] = [];
 afterEach(() => {
+  for (const root of roots.splice(0)) act(() => root.unmount());
   container?.remove();
   container = null;
 });
@@ -29,6 +31,7 @@ describe("lazyReader", () => {
       container = document.createElement("div");
       document.body.append(container);
       const root = createRoot(container);
+      roots.push(root);
       await act(async () => root.render(h(Reader, props)));
       return root;
     };
@@ -44,5 +47,21 @@ describe("lazyReader", () => {
     await act(async () => finish(() => h("b", { id: "reader" })));
     expect(container!.querySelector("#reader")).not.toBeNull();
     expect(onError).not.toHaveBeenCalled();
+  });
+
+  it("says the reader is there when its code arrives after the first render, and not when it was there at once", async () => {
+    let finish!: (view: ComponentType<ReaderProps>) => void;
+    const loader = createLoader<ComponentType<ReaderProps>>(() => new Promise((resolve) => (finish = resolve)));
+    const Reader = lazyReader<ReaderProps>(loader);
+    const onAttach = vi.fn();
+    container = document.createElement("div");
+    document.body.append(container);
+    const root = createRoot(container);
+    roots.push(root);
+    await act(async () => root.render(h(Reader, { onAttach, onError: vi.fn() } as unknown as ReaderProps)));
+    expect(onAttach).not.toHaveBeenCalled();
+    await act(async () => finish(() => h("b", { id: "reader" })));
+    expect(onAttach).toHaveBeenCalledTimes(1);
+    expect(container.querySelector("#reader")).not.toBeNull();
   });
 });

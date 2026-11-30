@@ -6,8 +6,9 @@ import { HISTORY_LIMIT, inLearning, newSchedule, studyDay } from "./queue";
    They are exported here too, so server code and tests keep one import. */
 export * from "./queue";
 
-/* Built on first use, not when the module loads. A page that imports this file but never rates a card then
-   runs no FSRS code, and the bundler can leave the FSRS library out of that page. */
+/* Only the scheduler is built on first use, not when the module loads: `fsrs()` and `generatorParameters()` run on the first rating.
+   The enum reads below (`FsrsRating`, `State`) still run when this file loads, so the ts-fsrs module is still evaluated on import.
+   A page stays free of FSRS only when it does not import this file. */
 let built: ReturnType<typeof fsrs> | null = null;
 const scheduler = {
   get current() {

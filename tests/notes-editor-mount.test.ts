@@ -31,10 +31,11 @@ afterEach(() => {
 });
 
 describe("the real editor with its handle", () => {
-  it("has a view the moment the handle is given out: getText is never empty for a note with text", () => {
+  it("has a view the moment the handle is given out: the editor DOM holds the note's text in that callback", () => {
+    /* `getText` falls back to the initial text when there is no view, so it cannot tell. The rendered editor can. */
     const seen: string[] = [];
     const handle = (real: MarkdownEditorHandle | null) => {
-      if (real) seen.push(real.getText());
+      if (real) seen.push(box?.querySelector(".cm-content")?.textContent ?? "");
     };
     mount({ initialText: "old text", handle });
     expect(seen.length).toBeGreaterThan(0);

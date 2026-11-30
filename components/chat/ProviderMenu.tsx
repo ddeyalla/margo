@@ -57,6 +57,7 @@ export function ProviderMenu({ providers, current, onSelect, models, onModel, de
         <MenuRadioGroup value={current} onValueChange={(value) => value && onSelect(value as ProviderId)}>
           <MenuGroupLabel className="px-2 pb-1 pt-1.5 text-caption text-dim">Tutor</MenuGroupLabel>
           {providers === null ? <p className="px-2 py-3 text-label text-dim">Checking which tutors are available…</p> : null}
+          {providers?.length === 0 ? <p className="px-2 py-3 text-label text-dim">No tutors found.</p> : null}
           {providers?.map((provider) => (
             <MenuRadioItem
               key={provider.id}

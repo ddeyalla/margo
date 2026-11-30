@@ -44,10 +44,12 @@ function EditorShell({ text, label, compact, placeholder, failed, onRetry }: { t
           <div className="px-0.5 text-dim">{placeholder}</div>
         ) : (
           text.split("\n").map((line, index) => {
-            const level = /^(#{1,3}) /.exec(line)?.[1].length;
+            /* The live preview hides the marker (and the space after it) on a line the caret is not on. The shell has no caret, so it hides it too. */
+            const marker = /^(#{1,6}) /.exec(line);
+            const level = marker && marker[1].length <= 3 ? marker[1].length : undefined;
             return (
               <div key={index} className={compact ? undefined : "px-0.5"} style={level ? HEADINGS[level - 1] : undefined}>
-                {line || "​"}
+                {(marker ? line.slice(marker[0].length) : line) || "​"}
               </div>
             );
           })

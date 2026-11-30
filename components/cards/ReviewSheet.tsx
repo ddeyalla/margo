@@ -47,13 +47,17 @@ export function ReviewSheet({ bookId, cards, provider, onClose, onJump }: { book
   const rate = (set: CardSet, cueId: string, rating: Rating, stance: Stance, aided: boolean) => {
     if (!guard.current.claim(set.id, set.schedule.reps)) return;
     const { reps } = set.schedule;
-    /* If the save fails and the server's cards do not come back either, `cards.sets` stays the same and the claim would stay. Give it back. */
-    void cards.change({ op: "review", setId: set.id, cueId, rating, reps, ...(aided ? { aided } : {}), ...stance }).then((saved) => {
-      if (!saved) guard.current.release(set.id, reps);
-    });
     const question = set.cues.find((cue) => cue.id === cueId)?.question ?? "";
-    setSeen((list) => [...list, { question, signal: signalOf(ratedRight(rating), stance.confidence) }]);
+    const entry = { question, signal: signalOf(ratedRight(rating), stance.confidence) };
+    setSeen((list) => [...list, entry]);
     setDone((n) => n + 1);
+    /* If the save fails, `change` has put the card back. Give the claim back and take the count back, so a second try counts once. */
+    void cards.change({ op: "review", setId: set.id, cueId, rating, reps, ...(aided ? { aided } : {}), ...stance }).then((saved) => {
+      if (saved) return;
+      guard.current.release(set.id, reps);
+      setSeen((list) => list.filter((item) => item !== entry));
+      setDone((n) => n - 1);
+    });
     setNow(new Date());
   };
 

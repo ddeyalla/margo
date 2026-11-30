@@ -21,6 +21,7 @@ export const TocDrawer = memo(function TocDrawer({
   shortcut,
   open,
   docked,
+  focusOnOpen = false,
   onSelect,
   onClose,
 }: {
@@ -31,6 +32,8 @@ export const TocDrawer = memo(function TocDrawer({
   shortcut: string;
   open: boolean;
   docked: boolean;
+  /** The reader opened it while its code was still loading, so it takes the keys on mount like any other opening. */
+  focusOnOpen?: boolean;
   onSelect(entry: TocEntry): void;
   onClose(): void;
 }) {
@@ -38,7 +41,7 @@ export const TocDrawer = memo(function TocDrawer({
   const navRef = useRef<HTMLElement>(null);
   const listRef = useRef<HTMLOListElement>(null);
   /* A column restored open on load must not take the keys from the book; only opening it does. */
-  const wasOpen = useRef(open);
+  const wasOpen = useRef(open && !focusOnOpen);
   const wantsFocus = useRef(false);
 
   /* Open on the chapter being read, with focus on it so the keyboard starts there. */

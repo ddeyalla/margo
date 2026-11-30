@@ -62,7 +62,7 @@ export function SearchDialog({ currentBookId, typed, opener, onClose, onPick }: 
   /* The plain box that showed while this code loaded may hold text already. The caret goes back where it was. */
   const [query, setQuery] = useState(typed?.value ?? "");
   useLayoutEffect(() => {
-    if (typed) inputRef.current?.setSelectionRange(typed.caret, typed.caret);
+    if (typed) inputRef.current?.setSelectionRange(typed.caret, typed.end ?? typed.caret);
   }, [typed]);
   /* The results with the query they answer, so a slow answer is shown for what it is. */
   const [answer, setAnswer] = useState<{ query: string; results: SearchResults } | null>(null);

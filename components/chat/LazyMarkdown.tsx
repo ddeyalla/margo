@@ -21,6 +21,9 @@ export const preloadMarkdown = () => loader.preload();
 /** Whether the renderer is loaded. Use it to react when the text changes height. */
 export const useMarkdownLoaded = () => useRendererState().value !== null;
 
+/** Whether the last load of the renderer failed. Call `preloadMarkdown` to try again. */
+export const useMarkdownFailed = () => useRendererState().failed;
+
 /* The plain text keeps the line breaks the source has. */
 const plainClass = `${markdownBoxClass} whitespace-pre-wrap`;
 
