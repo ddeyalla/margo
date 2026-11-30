@@ -79,6 +79,25 @@ describe("deferTrigger", () => {
     expect(container.querySelector("#trigger")?.getAttribute("data-open")).toBe("true");
   });
 
+  it("opens the popup once when the whole press and click came before the code did", async () => {
+    const gate = deferred<typeof Full>();
+    const Trigger = deferTrigger(createLoader(() => gate.promise), Shell);
+    const { container } = await mount(h(Trigger, { label: "Aa" }));
+    const trigger = container.querySelector<HTMLElement>("#trigger")!;
+    await act(async () => {
+      press(trigger, "pointerdown");
+      press(trigger, "pointerup");
+      trigger.click();
+    });
+    /* The code is not in yet: the plain trigger stays. */
+    expect(container.querySelector("[data-shell]")).not.toBeNull();
+    await act(async () => gate.resolve(Full));
+    await vi.waitFor(() => expect(container.querySelector("[data-shell]")).toBeNull());
+    /* The popup is open once. It did not toggle closed. */
+    expect(container.querySelectorAll("#trigger")).toHaveLength(1);
+    expect(container.querySelector("#trigger")?.getAttribute("data-open")).toBe("true");
+  });
+
   it("swaps when a press ends with no click, such as a drag away", async () => {
     const gate = deferred<typeof Full>();
     const Trigger = deferTrigger(createLoader(() => gate.promise), Shell);

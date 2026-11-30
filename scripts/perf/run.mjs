@@ -36,10 +36,10 @@ for (const k of ["screenshot", "app-args", "root", "book", "data", "only", "runs
     process.exit(2);
   }
 }
-// --runs and --n must be positive whole numbers.
+// --runs and --n must be whole numbers from 1 to 1000. A larger value makes the run too long to end.
 for (const k of ["runs", "n"]) {
-  if (k in args && !/^[1-9]\d*$/.test(args[k])) {
-    console.error(`[perf] Option --${k} must be a positive whole number. Got "${args[k]}".`);
+  if (k in args && !(/^[1-9]\d*$/.test(args[k]) && Number(args[k]) <= 1000)) {
+    console.error(`[perf] Option --${k} must be a whole number from 1 to 1000. Got "${args[k]}".`);
     process.exit(2);
   }
 }

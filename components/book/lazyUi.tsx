@@ -136,6 +136,8 @@ export const TocDrawer = memo(function TocDrawer(props: ComponentProps<typeof To
     if (open && failed) setRetrying(true);
   }
   const retry = () => {
+    /* A retry from the floating column is a request to open it. The loaded drawer then takes the keys. */
+    if (!props.docked) setAsked(true);
     setRetrying(true);
     loadToc.preload();
   };
