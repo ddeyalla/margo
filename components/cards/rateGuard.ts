@@ -4,6 +4,8 @@
 export interface RateGuard {
   /** True the first time for this card, false after. */
   claim(setId: string, reps: number): boolean;
+  /** Let this card be rated again. Call it when its rating was not saved. */
+  release(setId: string, reps: number): void;
   /** Forget all cards. Call it when the sets change. */
   reset(): void;
 }
@@ -17,6 +19,7 @@ export function createRateGuard(): RateGuard {
       seen.add(key);
       return true;
     },
+    release: (setId, reps) => void seen.delete(`${setId}:${reps}`),
     reset: () => seen.clear(),
   };
 }

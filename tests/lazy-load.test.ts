@@ -96,4 +96,19 @@ describe("preloadWhenIdle", () => {
     expect([a, b, c].map((m) => m.importer.mock.calls.length)).toEqual([1, 1, 0]);
     vi.unstubAllGlobals();
   });
+
+  it("ignores a cancel from before the idle callback ran", () => {
+    vi.useFakeTimers();
+    vi.stubGlobal("window", { setTimeout, clearTimeout, requestIdleCallback: (callback: () => void) => setTimeout(callback, 0), cancelIdleCallback: clearTimeout });
+    const [a, b] = [1, 2].map((n) => ({ importer: vi.fn(async () => n) })).map((m) => ({ ...m, loader: createLoader(m.importer) }));
+    const oldCancel = preloadWhenIdle(a.loader);
+    vi.advanceTimersByTime(10);
+    expect(a.importer).toHaveBeenCalledTimes(1);
+    /* A newer caller asks after the callback ran. The old cancel must not remove it, or cancel its idle callback. */
+    preloadWhenIdle(b.loader);
+    oldCancel();
+    vi.advanceTimersByTime(10);
+    expect(b.importer).toHaveBeenCalledTimes(1);
+    vi.unstubAllGlobals();
+  });
 });

@@ -46,7 +46,11 @@ export function ReviewSheet({ bookId, cards, provider, onClose, onJump }: { book
 
   const rate = (set: CardSet, cueId: string, rating: Rating, stance: Stance, aided: boolean) => {
     if (!guard.current.claim(set.id, set.schedule.reps)) return;
-    cards.change({ op: "review", setId: set.id, cueId, rating, reps: set.schedule.reps, ...(aided ? { aided } : {}), ...stance });
+    const { reps } = set.schedule;
+    /* If the save fails and the server's cards do not come back either, `cards.sets` stays the same and the claim would stay. Give it back. */
+    void cards.change({ op: "review", setId: set.id, cueId, rating, reps, ...(aided ? { aided } : {}), ...stance }).then((saved) => {
+      if (!saved) guard.current.release(set.id, reps);
+    });
     const question = set.cues.find((cue) => cue.id === cueId)?.question ?? "";
     setSeen((list) => [...list, { question, signal: signalOf(ratedRight(rating), stance.confidence) }]);
     setDone((n) => n + 1);

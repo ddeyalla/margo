@@ -4,7 +4,7 @@ import { createContext, use, useState, type ComponentProps, type ComponentType }
 import { Search } from "lucide-react";
 import type { SearchDialog as SearchDialogView } from "@/components/search/SearchDialog";
 import type { TypedAhead } from "@/components/search/shortcut";
-import { BookModal, ModalDialog } from "@/components/ui/dialog";
+import { BookModal, focusedElement, ModalDialog } from "@/components/ui/dialog";
 import { createLoader, preloadWhenIdle, useLoader, type Loader } from "@/components/ui/lazyLoad";
 import { lazyView } from "@/components/ui/lazyView";
 import type { PanelTab } from "@/lib/shared/types";
@@ -71,10 +71,11 @@ export const GoDeeperSheet = lazySheet(loadDeeper, (props) => props.study.close)
 export const FocusRecap = lazySheet(loadRecap, (props) => props.onSkip);
 
 /** The plain search box. It takes the keys typed before the dialog loads, and the dialog starts from them. */
-function SearchShell({ onType, onClose }: { onType(typed: TypedAhead): void; onClose(): void }) {
+function SearchShell({ opener, onType, onClose }: { opener: HTMLElement | null; onType(typed: TypedAhead): void; onClose(): void }) {
   return (
     <ModalDialog
       aria-label="Search the library"
+      opener={opener}
       onClose={onClose}
       className="mx-auto mt-[12vh] mb-auto flex max-h-[70vh] w-[min(640px,calc(100vw-32px))] flex-col overflow-hidden rounded-xl bg-panel-raised p-0 text-paper shadow-dialog outline-none backdrop:bg-scrim"
     >
@@ -93,10 +94,12 @@ function SearchShell({ onType, onClose }: { onType(typed: TypedAhead): void; onC
 }
 
 /** The library search. A plain box shows while its code loads, and keeps what the reader types. */
-export function SearchDialog(props: Omit<ComponentProps<typeof SearchDialogView>, "typed">) {
+export function SearchDialog(props: Omit<ComponentProps<typeof SearchDialogView>, "typed" | "opener">) {
   const { value: Loaded } = useLoader(loadSearch);
   const [typed, setTyped] = useState<TypedAhead | undefined>();
-  return Loaded ? <Loaded {...props} typed={typed} /> : <SearchShell onType={setTyped} onClose={props.onClose} />;
+  /* Read once, before the shell's input mounts and takes focus. Both dialogs give focus back to this element when search closes. */
+  const [opener] = useState(focusedElement);
+  return Loaded ? <Loaded {...props} typed={typed} opener={opener} /> : <SearchShell opener={opener} onType={setTyped} onClose={props.onClose} />;
 }
 
 /** Starts loading the search, such as when ⌘ or Ctrl goes down. */

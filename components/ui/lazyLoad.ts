@@ -92,6 +92,8 @@ export function whenIdle(callback: () => void, timeout = 2000): () => void {
    A loader asked for twice stays on the list until both have cancelled. */
 const idleLoaders = new Map<Loader<unknown>, number>();
 let cancelIdle: (() => void) | null = null;
+/* Goes up each time the idle callback runs. A cancel from before that run must not touch what a later caller asked for. */
+let generation = 0;
 
 /**
  * Starts these loaders when the browser is idle. All the loaders asked for before then share one idle callback.
@@ -100,14 +102,16 @@ let cancelIdle: (() => void) | null = null;
 export function preloadWhenIdle(...loaders: Loader<unknown>[]): () => void {
   for (const loader of loaders) idleLoaders.set(loader, (idleLoaders.get(loader) ?? 0) + 1);
   cancelIdle ??= whenIdle(() => {
+    generation++;
     cancelIdle = null;
     const batch = [...idleLoaders.keys()];
     idleLoaders.clear();
     for (const loader of batch) loader.preload();
   });
+  const asked = generation;
   let cancelled = false;
   return () => {
-    if (cancelled) return;
+    if (cancelled || asked !== generation) return;
     cancelled = true;
     for (const loader of loaders) {
       const count = (idleLoaders.get(loader) ?? 0) - 1;

@@ -30,11 +30,29 @@ describe("rating a card", () => {
     await act(async () => createRoot(container!).render(h(Probe)));
     const review = (reps: number) => ({ op: "review", setId: set.id, cueId: set.cues[0].id, rating: "good", reps }) as const;
     /* The first rating waits for the code to load. */
-    await act(async () => api.change(review(0)));
+    await act(async () => void api.change(review(0)));
     await act(async () => void (await new Promise((r) => setTimeout(r, 20))));
     expect(api.sets[0].schedule.reps).toBe(1);
     /* The code is in now: the next rating shows in the same act, with no wait. */
-    act(() => api.change(review(1)));
+    act(() => void api.change(review(1)));
     expect(api.sets[0].schedule.reps).toBe(2);
+  });
+
+  it("says a change failed when the save and the reload both fail, and that it worked when the save is answered", async () => {
+    let api!: CardsApi;
+    const Probe = () => {
+      api = useCards("b1" as BookId, [set] as CardSet[], { new: 10, review: 100 } as never);
+      return null;
+    };
+    container = document.createElement("div");
+    await act(async () => createRoot(container!).render(h(Probe)));
+    const change = { op: "delete-set", setId: set.id } as const;
+    vi.stubGlobal("fetch", () => Promise.reject(new Error("offline")));
+    let saved: boolean | undefined;
+    await act(async () => void (saved = await api.change(change)));
+    expect(saved).toBe(false);
+    vi.stubGlobal("fetch", async () => new Response(JSON.stringify({ cardSets: [] }), { status: 200 }));
+    await act(async () => void (saved = await api.change(change)));
+    expect(saved).toBe(true);
   });
 });

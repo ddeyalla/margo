@@ -102,7 +102,7 @@ export function useCards(bookId: BookId, initial: CardSet[], initialLoad: DailyL
   );
 
   const change = useCallback(
-    (next: CardChange) => {
+    (next: CardChange): Promise<boolean> => {
       const now = new Date();
       /* An edit shows at once. A rating shows at once too when the FSRS code is in. If not, it shows when the code
          arrives; the save waits for that, so the server's answer is never overwritten by it. */
@@ -118,9 +118,10 @@ export function useCards(bookId: BookId, initial: CardSet[], initialLoad: DailyL
           );
       }
       pending.current++;
-      queue.current = queue.current.then(async () => {
+      const saved = queue.current.then(async () => {
         await shown;
         let answer: CardSet[] | null = null;
+        let ok = true;
         try {
           const response = await fetch(`/api/books/${bookId}/cards`, {
             method: METHOD[next.op],
@@ -129,12 +130,16 @@ export function useCards(bookId: BookId, initial: CardSet[], initialLoad: DailyL
           });
           answer = (await readSets(response)).cardSets;
         } catch (error) {
+          ok = false;
           setNotice({ kind: "error", text: error instanceof Error ? error.message : "Saving the change failed." });
           /* The change was shown at once; take the server's cards back so the list shows what was really saved. */
           answer = await fetchSets(bookId);
         }
         if (--pending.current === 0 && answer) setSets(answer);
+        return ok;
       });
+      queue.current = saved.then(() => undefined);
+      return saved;
     },
     [bookId],
   );

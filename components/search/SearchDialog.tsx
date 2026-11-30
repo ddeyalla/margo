@@ -56,7 +56,7 @@ const indexingLine = ({ ready, total, failed }: SearchResults["indexing"]) => {
  * One box over the whole library: every book's text, and every highlight, note and card. Results come
  * grouped by book, then chapter. Arrow keys move through them, Enter jumps to the place and closes the box.
  */
-export function SearchDialog({ currentBookId, typed, onClose, onPick }: { currentBookId?: BookId; typed?: TypedAhead; onClose(): void; onPick(book: SearchBook, hit: SearchHit): void }) {
+export function SearchDialog({ currentBookId, typed, opener, onClose, onPick }: { currentBookId?: BookId; typed?: TypedAhead; opener?: HTMLElement | null; onClose(): void; onPick(book: SearchBook, hit: SearchHit): void }) {
   const listId = useId();
   const inputRef = useRef<HTMLInputElement>(null);
   /* The plain box that showed while this code loaded may hold text already. The caret goes back where it was. */
@@ -135,6 +135,7 @@ export function SearchDialog({ currentBookId, typed, onClose, onPick }: { curren
   return (
     <ModalDialog
       aria-label="Search the library"
+      opener={opener}
       onClose={onClose}
       className="mx-auto mt-[12vh] mb-auto flex max-h-[70vh] w-[min(640px,calc(100vw-32px))] flex-col overflow-hidden rounded-xl bg-panel-raised p-0 text-paper shadow-dialog outline-none backdrop:bg-scrim"
     >

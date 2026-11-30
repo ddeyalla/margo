@@ -16,4 +16,13 @@ describe("rate guard", () => {
     guard.reset();
     expect(guard.claim("a", 0)).toBe(true);
   });
+
+  it("lets one card be rated again after a release, and leaves the others", () => {
+    const guard = createRateGuard();
+    guard.claim("a", 0);
+    guard.claim("b", 0);
+    guard.release("a", 0);
+    expect(guard.claim("a", 0)).toBe(true);
+    expect(guard.claim("b", 0)).toBe(false);
+  });
 });
