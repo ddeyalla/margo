@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { act, createElement, createRef, type Ref } from "react";
+import { act, createElement, createRef, StrictMode, type Ref } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { createLazyHandle, type MarkdownEditorHandle } from "@/components/notes/editor/lazyHandle";
@@ -15,11 +15,12 @@ const host = {} as EditorHost;
 let root: Root | null = null;
 let box: HTMLElement | null = null;
 
-const mount = (props: { initialText: string; handle: Ref<MarkdownEditorHandle>; onChange?: (text: string) => void }) => {
+const mount = (props: { initialText: string; handle: Ref<MarkdownEditorHandle>; onChange?: (text: string) => void }, strict = false) => {
   box = document.createElement("div");
   document.body.append(box);
   root = createRoot(box);
-  act(() => root!.render(createElement(MarkdownEditor, { host, label: "Note", onChange: () => undefined, ...props })));
+  const editor = createElement(MarkdownEditor, { host, label: "Note", onChange: () => undefined, ...props });
+  act(() => root!.render(strict ? createElement(StrictMode, null, editor) : editor));
 };
 
 afterEach(() => {
@@ -46,6 +47,15 @@ describe("the real editor with its handle", () => {
     expect(handle.getText()).toBe("fresh from disk");
     const onChange = vi.fn();
     mount({ initialText: "old text", handle: attach, onChange });
+    expect(handle.getText()).toBe("fresh from disk");
+    expect(onChange).not.toHaveBeenCalled();
+  });
+
+  it("keeps a setText that was queued before mount when StrictMode builds the view twice", () => {
+    const { handle, attach } = createLazyHandle("old text");
+    handle.setText("fresh from disk");
+    const onChange = vi.fn();
+    mount({ initialText: "old text", handle: attach, onChange }, true);
     expect(handle.getText()).toBe("fresh from disk");
     expect(onChange).not.toHaveBeenCalled();
   });

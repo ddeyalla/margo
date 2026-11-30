@@ -82,6 +82,20 @@ describe("StreamingMarkdown", () => {
     expect(added.dataset.live).toBeUndefined();
   });
 
+  it("keeps a table's alignment on a seen block", () => {
+    render("| a |\n|:-:|\n| b |\n\nEnd\n", true);
+    const cell = host.querySelector("th")!;
+    expect(cell.style.textAlign).toBe("center");
+    expect(cell.style.transition).toBe("none");
+  });
+
+  it("gives a seen diagram or board card a wrapper with no fade", () => {
+    render("Intro\n\n```mermaid\ngraph TD; A-->B\n```\n\nEnd\n", true);
+    const wrapped = host.querySelector("[data-seen]:not(p)") as HTMLElement | null;
+    expect(wrapped).not.toBeNull();
+    expect(wrapped!.style.transition).toBe("none");
+  });
+
   it("does not touch settled blocks while the tail grows", () => {
     render("A\n\nB\n\nC");
     const [a, b] = blocks();

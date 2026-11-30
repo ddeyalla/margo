@@ -1,5 +1,5 @@
 import type { Element } from "hast";
-import { createContext, memo, useContext, useEffect, useState, type ElementType, type JSX } from "react";
+import { createContext, memo, useContext, useEffect, useState, type ElementType, type JSX, type ReactNode } from "react";
 import ReactMarkdown, { type Components, type ExtraProps, type Options } from "react-markdown";
 import remarkGfm from "remark-gfm";
 import remarkMath from "remark-math";
@@ -38,7 +38,7 @@ const styled = <T extends Tag>(tag: T, className: string, extra?: JSX.IntrinsicE
     void node;
     const live = useContext(Live);
     const Element = tag as ElementType;
-    return <Element {...extra} {...props} data-live={live === true ? "" : undefined} data-seen={live === "seen" ? "" : undefined} style={live === "seen" ? SEEN_STYLE : props.style} className={className} />;
+    return <Element {...extra} {...props} data-live={live === true ? "" : undefined} data-seen={live === "seen" ? "" : undefined} style={live === "seen" ? { ...props.style, ...SEEN_STYLE } : props.style} className={className} />;
   };
 
 const preClass =
@@ -57,18 +57,21 @@ const fenceSource = (node: Element | undefined, language: string): string | null
 /* A code block, or a diagram once its fence has closed: while the part being written is still arriving it stays
    code. The tutor's board changes are never shown as their JSON: they are a card, writing while they arrive. */
 function Pre(props: JSX.IntrinsicElements["pre"] & ExtraProps) {
-  const live = useContext(Live) === true;
+  const mode = useContext(Live);
+  const live = mode === true;
   const stopped = useContext(Stopped);
   const changes = useContext(AnswerBoard);
+  /* A card or a diagram has its own root. A block seen before the renderer came gets the same wrapper without a fade that `styled` gives. */
+  const card = (node: ReactNode) => (mode === "seen" ? <div data-seen="" style={SEEN_STYLE}>{node}</div> : node);
   if (fenceSource(props.node, BOARD_FENCE) !== null) {
     if (live) return <BoardChangesWriting />;
     /* Only the last fence is the answer's changes; an earlier one, superseded, shows as nothing rather than a second card. */
     const at = props.node?.position?.start.offset;
-    return changes && at !== undefined && at !== changes.fenceAt ? null : <BoardChanges />;
+    return changes && at !== undefined && at !== changes.fenceAt ? null : card(<BoardChanges />);
   }
   /* A diagram whose fence never closed stays code, even when the source parses. */
   const source = live || unclosed(props.node, stopped) ? null : fenceSource(props.node, "mermaid");
-  return source === null ? <StyledPre {...props} /> : <Diagram source={source} codeClass={preClass} />;
+  return source === null ? <StyledPre {...props} /> : card(<Diagram source={source} codeClass={preClass} />);
 }
 
 const StyledLink = styled("a", "text-paper underline decoration-dim underline-offset-2 transition-colors hover:decoration-paper", {
