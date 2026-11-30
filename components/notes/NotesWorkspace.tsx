@@ -22,9 +22,8 @@ import type { Backlink, HighlightBlock, NotesIndex, OpenedNote } from "@/lib/sha
 import { NOTE_MAX_CHARS } from "@/lib/shared/notes";
 import { noteTitle, resolveWikiLink } from "@/lib/shared/wikilinks";
 import type { EditorHost } from "./editor/host";
-import { MarkdownEditor, type MarkdownEditorHandle } from "./editor/MarkdownEditor";
-import { clearEmbedCache } from "./editor/widgets";
-import { NoteSession, type SaveStatus } from "./noteSession";
+import { clearEmbedCache, LazyMarkdownEditor, prefetchEditor, type MarkdownEditorHandle } from "./editor/LazyMarkdownEditor";
+import { editNote, NoteSession, type SaveStatus } from "./noteSession";
 
 /** How often an open note looks for a change made in another app while the window is in front. */
 const DISK_CHECK_MS = 2500;
@@ -70,6 +69,8 @@ export function NotesWorkspace({ initialIndex, notesDir }: { initialIndex: Notes
   useEffect(() => {
     indexRef.current = index;
   }, [index]);
+  /* The editor is the page's main job and it loads as its own chunk: start the load now, before a note is open. */
+  useEffect(() => prefetchEditor(), []);
 
   const refreshIndex = useCallback(async () => {
     const next = await fetchNotesIndex().catch(() => null);
@@ -384,11 +385,11 @@ export function NotesWorkspace({ initialIndex, notesDir }: { initialIndex: Notes
             {note ? (
               <>
                 <h2 className="mb-3 mt-6 text-large font-bold leading-tight text-paper">{noteTitle(note.path)}</h2>
-                <MarkdownEditor
+                <LazyMarkdownEditor
                   key={editorKey}
                   handle={editorRef}
                   initialText={note.text}
-                  onChange={(text) => sessionRef.current?.edit(text)}
+                  onChange={(text) => editNote(sessionRef.current, note.path, text)}
                   host={host}
                   label={`Note: ${noteTitle(note.path)}`}
                   placeholder="Write… / for commands, [[ to link a note, # for tags."

@@ -4,7 +4,7 @@ import { createContext, useContext, useEffect, useId, useRef, useState } from "r
 import { Shapes } from "lucide-react";
 import { Button } from "@/components/ui";
 import { diagramTitle, relatedBoard } from "@/lib/shared/boards";
-import { OpenAsBoard, type DiagramBoards } from "@/components/board/WhiteboardSheet";
+import { OpenAsBoard, type DiagramBoards } from "@/components/board/diagramBoards";
 import { useBoardLink, type OpenBoard } from "@/components/board/link";
 import { createStore, useStore } from "@/components/ui/store";
 import { useResolvedTheme } from "@/components/ui/theme";

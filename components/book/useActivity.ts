@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useRef } from "react";
-import { MAX_REPORT_SECONDS, type ActivityKind } from "@/lib/shared/mastery";
+import { MAX_REPORT_SECONDS, type ActivityKind } from "@/lib/shared/activityKinds";
 import type { BookId } from "@/lib/shared/types";
 import type { PlaceStore } from "./place";
 

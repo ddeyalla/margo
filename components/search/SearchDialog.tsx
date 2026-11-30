@@ -1,14 +1,15 @@
 "use client";
 
-import { useEffect, useId, useMemo, useRef, useState, type ReactNode } from "react";
+import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import clsx from "clsx";
 import { BookOpen, FileText, Highlighter, Layers, Search, StickyNote } from "lucide-react";
 import { Kbd, Spinner } from "@/components/ui";
 import { ModalDialog } from "@/components/ui/dialog";
 import type { SearchBook, SearchHit, SearchKind, SearchResults } from "@/lib/shared/search";
 import type { BookId } from "@/lib/shared/types";
+import { SEARCH_SHORTCUT, type TypedAhead } from "./shortcut";
 
-export const SEARCH_SHORTCUT = "⌘K";
+export { SEARCH_SHORTCUT };
 
 /** How long typing must pause before a search goes out, and how often an unfinished index is asked about again. */
 const DEBOUNCE_MS = 120;
@@ -55,10 +56,14 @@ const indexingLine = ({ ready, total, failed }: SearchResults["indexing"]) => {
  * One box over the whole library: every book's text, and every highlight, note and card. Results come
  * grouped by book, then chapter. Arrow keys move through them, Enter jumps to the place and closes the box.
  */
-export function SearchDialog({ currentBookId, onClose, onPick }: { currentBookId?: BookId; onClose(): void; onPick(book: SearchBook, hit: SearchHit): void }) {
+export function SearchDialog({ currentBookId, typed, opener, onClose, onPick }: { currentBookId?: BookId; typed?: TypedAhead; opener?: HTMLElement | null; onClose(): void; onPick(book: SearchBook, hit: SearchHit): void }) {
   const listId = useId();
   const inputRef = useRef<HTMLInputElement>(null);
-  const [query, setQuery] = useState("");
+  /* The plain box that showed while this code loaded may hold text already. The caret goes back where it was. */
+  const [query, setQuery] = useState(typed?.value ?? "");
+  useLayoutEffect(() => {
+    if (typed) inputRef.current?.setSelectionRange(typed.caret, typed.end ?? typed.caret);
+  }, [typed]);
   /* The results with the query they answer, so a slow answer is shown for what it is. */
   const [answer, setAnswer] = useState<{ query: string; results: SearchResults } | null>(null);
   const results = answer?.results ?? null;
@@ -130,6 +135,7 @@ export function SearchDialog({ currentBookId, onClose, onPick }: { currentBookId
   return (
     <ModalDialog
       aria-label="Search the library"
+      opener={opener}
       onClose={onClose}
       className="mx-auto mt-[12vh] mb-auto flex max-h-[70vh] w-[min(640px,calc(100vw-32px))] flex-col overflow-hidden rounded-xl bg-panel-raised p-0 text-paper shadow-dialog outline-none backdrop:bg-scrim"
     >

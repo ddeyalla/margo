@@ -6,18 +6,14 @@ import { markdown, markdownLanguage } from "@codemirror/lang-markdown";
 import { languages } from "@codemirror/language-data";
 import { Annotation, EditorSelection, EditorState, type Extension } from "@codemirror/state";
 import { EditorView, keymap, placeholder as placeholderText, type Command } from "@codemirror/view";
-import { useEffect, useImperativeHandle, useRef, type Ref } from "react";
+import { useEffect, useImperativeHandle, useLayoutEffect, useRef, type Ref } from "react";
 import { noteCompletions } from "./completions";
 import { hostFacet, type EditorHost } from "./host";
+import type { MarkdownEditorHandle } from "./lazyHandle";
 import { linkClicks, livePreview } from "./livePreview";
 import { codeHighlighting, editorTheme } from "./theme";
 
-export interface MarkdownEditorHandle {
-  /** Replaces the whole text, such as with a version read from disk, without reporting it as an edit. */
-  setText(text: string): void;
-  getText(): string;
-  focus(): void;
-}
+export type { MarkdownEditorHandle };
 
 /** Marks a change that came from outside the editor, so it isn't reported back as the reader's edit. */
 const external = Annotation.define<boolean>();
@@ -147,9 +143,11 @@ export function MarkdownEditor({
     onChangeRef.current = onChange;
   });
 
-  /* Built once: the text, host and callbacks are read through refs, so the editor never restarts under the caret. */
-  const startRef = useRef({ initialText, placeholder, compact, autoFocus, maxLength, label });
-  useEffect(() => {
+  /* Built once: the text, host and callbacks are read through refs, so the editor never restarts under the caret.
+     This is a layout effect, and it comes before `useImperativeHandle`. The view must exist when the handle is
+     given out. A passive effect is too late: calls through the handle would find no view. */
+  const startRef = useRef<{ initialText: string; selection?: number; placeholder?: string; compact: boolean; autoFocus: boolean; maxLength?: number; label: string }>({ initialText, placeholder, compact, autoFocus, maxLength, label });
+  useLayoutEffect(() => {
     const start = startRef.current;
     const extensions: Extension[] = [
       hostFacet.of(() => hostRef.current),
@@ -188,13 +186,18 @@ export function MarkdownEditor({
       parent: parentRef.current!,
       state: EditorState.create({
         doc: start.initialText,
-        selection: EditorSelection.cursor(start.autoFocus ? start.initialText.length : 0),
+        selection: EditorSelection.cursor(start.selection ?? (start.autoFocus ? start.initialText.length : 0)),
         extensions,
       }),
     });
     viewRef.current = view;
     if (start.autoFocus) view.focus();
     return () => {
+      /* StrictMode builds the view twice. Keep the text and the caret, so the next view starts where this one ended
+         and a change applied to this one is not lost. */
+      const { doc, selection } = view.state;
+      start.initialText = doc.toString();
+      start.selection = selection.main.head;
       view.destroy();
       viewRef.current = null;
     };
@@ -209,7 +212,7 @@ export function MarkdownEditor({
         const head = Math.min(view.state.selection.main.head, text.length);
         view.dispatch({ changes: { from: 0, to: view.state.doc.length, insert: text }, selection: EditorSelection.cursor(head), annotations: external.of(true) });
       },
-      getText: () => viewRef.current?.state.doc.toString() ?? "",
+      getText: () => viewRef.current?.state.doc.toString() ?? startRef.current.initialText,
       focus: () => viewRef.current?.focus(),
     }),
     [],

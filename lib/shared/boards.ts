@@ -1,7 +1,5 @@
 import { firstObject } from "./json";
-import type { RecallItem } from "./mastery";
 import { chapterOf, chapterSpan } from "./quiz";
-import { recallAt, replaySchedule } from "./schedule";
 
 /**
  * A chapter's whiteboard: an Excalidraw drawing the reader makes of the chapter, kept as a `.excalidraw` file in
@@ -545,18 +543,6 @@ export const parseCheckReply = (reply: string, scene: CompactScene): BoardCheck 
   if (typeof link !== "string" || !scene.links.some((l) => l.id === link)) return `"wrong" must be null or name a link on the board, such as {"link": "${scene.links[0]?.id ?? "l1"}", "hint": "..."}.`;
   if (!hint) return 'Give a "hint" that points the reader back to the chapter without the answer.';
   return { wrong: { link, hint }, note };
-};
-
-/* Retention. */
-
-/**
- * How well the reader can still redraw a chapter: each draw-it-back with no wrong link counts as a right answer,
- * each with one as a wrong answer, replayed like quiz answers so the board fades and firms up as cards do.
- */
-export const boardRecall = (board: Pick<Board, "attempts">, now: Date): RecallItem | null => {
-  const schedule = replaySchedule(board.attempts);
-  const recall = schedule && recallAt(schedule, now);
-  return recall === null || recall === undefined ? null : { recall, weight: 1 };
 };
 
 /** What the tutor said about a board, as the route answers it. A check also returns the board's attempts. */

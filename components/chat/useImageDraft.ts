@@ -3,26 +3,11 @@
 import { useRef, useState, useSyncExternalStore, type DragEvent } from "react";
 import { prepareImage, uploadImage } from "@/lib/client/images";
 import { MAX_IMAGES_PER_MESSAGE } from "@/lib/shared/attachments";
-import type { BookId, ImageAttachment } from "@/lib/shared/types";
-import { createKeyedStore, draftKey } from "./drafts";
+import type { BookId } from "@/lib/shared/types";
+import { draftKey } from "./drafts";
+import { imageDrafts, NONE, type DraftImage } from "./imageDraftStore";
 
-/** An image waiting in the composer. */
-export interface DraftImage {
-  key: string;
-  /** A local copy of the file, shown until the message is sent. */
-  preview: string;
-  state: { status: "uploading" } | { status: "ready"; attachment: ImageAttachment } | { status: "failed"; error: string };
-}
-
-const imageDrafts = createKeyedStore<DraftImage[]>();
-const NONE: DraftImage[] = [];
-
-/** Drops the images of a place whose thread is gone, and frees their local copies. */
-export function dropImageDraft(bookId: BookId, place: string) {
-  const key = draftKey(bookId, place);
-  imageDrafts.get(key)?.forEach((image) => URL.revokeObjectURL(image.preview));
-  imageDrafts.set(key, undefined);
-}
+export type { DraftImage };
 
 /**
  * The images attached to the message being written in one place (`place`: the thread list, or one thread). Each one

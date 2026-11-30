@@ -181,3 +181,11 @@ export class NoteSession {
     this.events.reopened?.(opened);
   }
 }
+
+/**
+ * Passes an editor's edit to the open session, only when that session is for the note the editor shows.
+ * An editor that outlives its note, such as one still closing after a switch, must never write into the next note.
+ */
+export function editNote(session: NoteSession | null, editorPath: string, text: string) {
+  if (session && session.path === editorPath) session.edit(text);
+}

@@ -1,32 +1,23 @@
 "use client";
 
-import { createContext } from "react";
-import dynamic from "next/dynamic";
+import type { ComponentType } from "react";
 import { Spinner } from "@/components/ui";
-import type { BoardSummary } from "@/lib/shared/boards";
-import type { Placed } from "./link";
+import { createLoader, useLoader } from "@/components/ui/lazyLoad";
 import type { WhiteboardProps } from "./Whiteboard";
 
-/** Where a Mermaid diagram from the chat can go, where the book allows it: the book's boards, and a way onto one. */
-export interface DiagramBoards {
-  boards: readonly BoardSummary[];
-  /** Puts the diagram on the board `boardId`, or on a board of its own when null; says how it went on an existing board. */
-  add(source: string, boardId: string | null): Promise<Placed | null>;
-}
+export { OpenAsBoard, type DiagramBoards } from "./diagramBoards";
 
-export const OpenAsBoard = createContext<DiagramBoards | null>(null);
-
-/* Excalidraw is large; the book loads it the first time a board is opened. */
-const Whiteboard = dynamic(() => import("./Whiteboard"), {
-  ssr: false,
-  loading: () => (
-    <div className="absolute inset-0 z-30 flex items-center justify-center bg-page">
-      <Spinner />
-    </div>
-  ),
-});
+/* Excalidraw is large; the book loads it the first time a board is opened. A failed load shows a notice, never an
+   error page, and the next time a board opens the load runs again. */
+const loadWhiteboard = createLoader<ComponentType<WhiteboardProps>>(() => import("./Whiteboard").then((m) => m.default));
 
 /** A chapter's whiteboard over the book. */
 export function WhiteboardSheet(props: WhiteboardProps) {
-  return <Whiteboard {...props} />;
+  const { value: Whiteboard, failed } = useLoader(loadWhiteboard);
+  if (Whiteboard) return <Whiteboard {...props} />;
+  return (
+    <div className="absolute inset-0 z-30 flex items-center justify-center bg-page px-6 text-center text-label text-dim">
+      {failed ? "The whiteboard could not load. Close this board and open it again." : <Spinner />}
+    </div>
+  );
 }

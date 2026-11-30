@@ -2,9 +2,9 @@ import { mkdir, mkdtemp, readdir, readFile, rm, symlink, writeFile } from "node:
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { boardRecall } from "@/lib/shared/boardRecall";
 import {
   boardChapter,
-  boardRecall,
   chapterBoardId,
   compactScene,
   diagramOps,

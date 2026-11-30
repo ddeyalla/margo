@@ -28,7 +28,7 @@ describe("settledStarts", () => {
 describe("StreamingMarkdown", () => {
   let host: HTMLDivElement;
   let root: Root;
-  const render = (text: string) => act(() => root.render(createElement(StreamingMarkdown, { text })));
+  const render = (text: string, instant = false) => act(() => root.render(createElement(StreamingMarkdown, { text, instant })));
   const blocks = () => Array.from(host.firstElementChild!.children) as HTMLElement[];
 
   beforeEach(() => {
@@ -67,6 +67,47 @@ describe("StreamingMarkdown", () => {
     expect(b.dataset.live).toBeUndefined();
     expect(c.dataset.live).toBeUndefined();
     expect(d.dataset.live).toBe("");
+  });
+
+  it("marks blocks there at mount as seen, so a late swap does not fade them again", () => {
+    render("One\n\nTwo\n", true);
+    const [one, tail] = blocks();
+    expect(one.dataset.seen).toBe("");
+    /* No inline style: the stylesheet rule turns the fade off for the top-level block only. */
+    expect(one.style.transition).toBe("");
+    expect(tail.dataset.live).toBe("");
+    render("One\n\nTwo\n\nThree\n\nLast\n", true);
+    const added = blocks()[2];
+    expect(added.textContent).toBe("Three");
+    expect(added.dataset.seen).toBeUndefined();
+    expect(added.dataset.live).toBeUndefined();
+  });
+
+  it("keeps a table's alignment on a seen block", () => {
+    render("| a |\n|:-:|\n| b |\n\nEnd\n", true);
+    const cell = host.querySelector("th")!;
+    expect(cell.style.textAlign).toBe("center");
+    expect(cell.style.transition).toBe("");
+  });
+
+  it("keeps the link hover transition on a seen block, and turns the fade off only through the stylesheet", async () => {
+    render("See [the book](https://example.com)\n\nEnd\n", true);
+    const link = host.querySelector("a")!;
+    expect(link.style.transition).toBe("");
+    expect(link.className).toContain("transition-colors");
+    const { readFileSync } = await import("node:fs");
+    const css = readFileSync("app/globals.css", "utf8");
+    expect(css).toMatch(/\.settle-fade > \[data-seen\]\s*\{\s*transition: none;/);
+    /* It comes after the fade rule, so it wins at equal specificity. */
+    expect(css.indexOf(".settle-fade > [data-seen]")).toBeGreaterThan(css.indexOf(".settle-fade > :not([data-live])"));
+  });
+
+  it("gives a seen diagram or board card a wrapper with no fade", () => {
+    render("Intro\n\n```mermaid\ngraph TD; A-->B\n```\n\nEnd\n", true);
+    const wrapped = host.querySelector("[data-seen]:not(p)") as HTMLElement | null;
+    expect(wrapped).not.toBeNull();
+    expect(wrapped!.parentElement).toBe(host.firstElementChild);
+    expect(wrapped!.style.transition).toBe("");
   });
 
   it("does not touch settled blocks while the tail grows", () => {
