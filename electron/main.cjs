@@ -11,6 +11,7 @@ const http = require("node:http");
 const os = require("node:os");
 const path = require("node:path");
 const SERVER_FLAGS = require("./server-flags.cjs");
+const { isLeftoverServer, parsePidFile, parseLsofCwd } = require("./server-match.cjs");
 
 // MARGO_PORT exists so the start path can be tested while a dev server holds 3210.
 const PORT = Number(process.env.MARGO_PORT) || 3210;
@@ -299,27 +300,26 @@ const waitForServer = async () => {
  * Returns true once the port is free.
  */
 const stopLeftoverServer = async () => {
-  let pid;
-  let recorded = null;
+  let content;
   try {
-    const text = fs.readFileSync(pidPath, "utf8").trim();
-    const space = text.indexOf(" ");
-    pid = Number(space === -1 ? text : text.slice(0, space));
-    if (space !== -1) recorded = text.slice(space + 1).trim() || null;
+    content = fs.readFileSync(pidPath, "utf8");
   } catch {
     return false;
   }
+  const { pid } = parsePidFile(content);
   if (!Number.isInteger(pid) || pid <= 1) return false;
-  // A pid can be reused by another program. Stop it only when its command is our own binary running our own server.js, by full path.
-  // The pid file holds "pid path". An old file holds the pid only, so the path of the bundled server is used then.
-  const serverJs = recorded || (findServerDir() ? path.join(findServerDir(), "server.js") : null);
-  const command = await new Promise((resolve) => execFile("ps", ["-p", String(pid), "-o", "command="], (error, out) => resolve(error ? "" : out)));
-  // The server is started as `<this app's binary> <server.js>` with no other argument. So the command must be that
-  // pair exactly. A command that only contains the path, such as an editor that opens the file, is not our server.
-  const line = command.trim();
-  const suffix = serverJs ? ` ${serverJs}` : null;
-  const binary = suffix && line.endsWith(suffix) ? line.slice(0, -suffix.length) : null;
-  if (!binary || path.basename(binary) !== path.basename(process.execPath)) {
+  // A pid can be reused by another program. Stop it only when it is our server: see isLeftoverServer.
+  // A running Next server renames itself to "next-server (v...)", so its argv is not visible in ps (measured).
+  // So we also check its working directory, which is the folder of server.js.
+  // An old pid file holds the pid only, so the path of the bundled server is used then.
+  const serverDir = findServerDir();
+  const fallback = serverDir ? path.join(serverDir, "server.js") : null;
+  const run = (cmd, args) =>
+    new Promise((resolve) => execFile(cmd, args, { timeout: 3000 }, (error, out) => resolve(error ? "" : out)));
+  const command = await run("/bin/ps", ["-p", String(pid), "-o", "command="]);
+  const cwdOut = await run("/usr/sbin/lsof", ["-a", "-p", String(pid), "-d", "cwd", "-Fn"]);
+  const cwd = parseLsofCwd(cwdOut);
+  if (!isLeftoverServer(content, command, cwd, SERVER_FLAGS, process.execPath, fallback)) {
     fs.rmSync(pidPath, { force: true });
     return false;
   }

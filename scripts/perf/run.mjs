@@ -245,9 +245,14 @@ const phaseBundle = () => {
 
 // ================================ Phase: server ================================
 const serverDirOf = () => path.join(repo, "dist-app/server");
+// A checkout from before server-flags.cjs (--root) starts the server with no flags.
+const serverFlags = () => {
+  const file = path.join(repo, "electron/server-flags.cjs");
+  return fs.existsSync(file) ? require(file) : [];
+};
 const spawnServer = ({ port, dataDir, probeDir, logFile }) => {
   const log = fs.openSync(logFile, "w");
-  const child = spawn(electronBinary(), [...require(path.join(repo, "electron/server-flags.cjs")), path.join(serverDirOf(), "server.js")], {
+  const child = spawn(electronBinary(), [...serverFlags(), path.join(serverDirOf(), "server.js")], {
     cwd: serverDirOf(),
     env: { ...process.env, ...probeEnv(probeDir), ELECTRON_RUN_AS_NODE: "1", PORT: String(port), HOSTNAME: "127.0.0.1", DATA_DIR: dataDir, NODE_ENV: "production" },
     stdio: ["ignore", log, log],

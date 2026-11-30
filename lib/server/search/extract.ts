@@ -32,7 +32,11 @@ export const extractText = async (
   format: BookFormat,
   fingerprint: Fingerprint,
 ): Promise<StoredText> => {
-  const data = new Uint8Array(await readFile(absPath));
+  // pdf.js refuses a Node Buffer, so use a plain Uint8Array view of the same bytes. It does not copy when the view covers the whole ArrayBuffer, which readFile gives for a regular file (inferred).
+  // pdf.js copies a view that covers only part of its buffer, for example a pooled slice.
+  // Nothing uses the buffer after this call, so it does not matter if pdf.js takes it.
+  const buf = await readFile(absPath);
+  const data = new Uint8Array(buf.buffer, buf.byteOffset, buf.byteLength);
   const blocks: TextBlock[] =
     format === "pdf" ? await pdfBlocks(data) : epubBlocks(data);
   const chapters: string[] = [];

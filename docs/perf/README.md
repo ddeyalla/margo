@@ -32,7 +32,7 @@ Use `--root <dir>` to measure another checkout, for example a clean worktree. Th
 | `server.boot_ms` | Server spawn to first health answer. | 500 | 1500 |
 | `mem.total_rss_mb` | Sum of `ps` RSS for the Electron process tree, with a book open and 10 s idle. | 300 | 500 |
 | `mem.total_footprint_mb` | macOS `footprint` of the same processes. This is the number Activity Monitor shows. Prefer it. | 300 | 500 |
-| `mem.<kind>_footprint_mb` | The macOS `footprint` of each process kind (main, renderer, gpu, utility, server, `claude` worker, other). Sums to `mem.total_footprint_mb`. | | |
+| `mem.<kind>_footprint_mb` | The macOS `footprint` of each process kind (main, renderer, gpu, utility, server, `claude_cli` worker, other). Each row is a separate median over runs, read at the same point. Their sum can differ a little from `mem.total_footprint_mb`. | | |
 | `mem.renderer_library_footprint_mb` | The `footprint` of the renderer on the library page, read right before the book opens. | | |
 | `mem.total_library_footprint_mb` | The `footprint` of all processes at the same point. | | |
 | `renderer.js_heap_used_mb` | Renderer V8 heap in use, with a book open and 10 s idle (CDP `Runtime.getHeapUsage`). | | |
