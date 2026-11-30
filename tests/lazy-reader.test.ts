@@ -63,5 +63,15 @@ describe("lazyReader", () => {
     await act(async () => finish(() => h("b", { id: "reader" })));
     expect(onAttach).toHaveBeenCalledTimes(1);
     expect(container.querySelector("#reader")).not.toBeNull();
+    /* A reader mounted after the loader finished is there at once: it says nothing. */
+    const second = vi.fn();
+    const other = document.createElement("div");
+    document.body.append(other);
+    const otherRoot = createRoot(other);
+    roots.push(otherRoot);
+    await act(async () => otherRoot.render(h(Reader, { onAttach: second, onError: vi.fn() } as unknown as ReaderProps)));
+    expect(other.querySelector("#reader")).not.toBeNull();
+    expect(second).not.toHaveBeenCalled();
+    other.remove();
   });
 });

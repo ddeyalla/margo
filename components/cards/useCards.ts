@@ -136,13 +136,15 @@ export function useCards(bookId: BookId, initial: CardSet[], initialLoad: DailyL
             body: JSON.stringify(next),
           });
           answer = (await readSets(response)).cardSets;
+          /* The server drops a stale rating and still answers 200. A rating is saved only when the card is one count further. */
+          if (next.op === "review" && answer.find((set) => set.id === next.setId)?.schedule.reps !== next.reps + 1) throw new Error("The rating was not saved. The card had changed.");
         } catch (error) {
           ok = false;
           setNotice({ kind: "error", text: error instanceof Error ? error.message : "Saving the change failed." });
           /* The change was shown at once; take the server's cards back so the list shows what was really saved. */
-          answer = await fetchSets(bookId);
-          /* If the reload failed too, nothing else takes the rating back. Do it before the caller can try again. */
-          const unrated = before;
+          answer ??= await fetchSets(bookId);
+          /* Take back the shown rating on its card. The server's card is the truth. If the reload failed too, use the card as it was before. Do it before the caller can try again. */
+          const unrated = answer?.find((set) => set.id === (next as { setId?: string }).setId) ?? (answer ? undefined : before);
           if (unrated) setSets((current) => current.map((set) => (set.id === unrated.id && set.schedule.reps !== unrated.schedule.reps ? unrated : set)));
         }
         if (--pending.current === 0 && answer) setSets(answer);

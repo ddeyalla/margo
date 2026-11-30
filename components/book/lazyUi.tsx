@@ -1,7 +1,8 @@
 "use client";
 
 import clsx from "clsx";
-import { Button } from "@/components/ui";
+import { X } from "lucide-react";
+import { Button, IconButton } from "@/components/ui";
 import { memo, useEffect, useImperativeHandle, useLayoutEffect, useRef, useState, type ComponentProps, type Ref } from "react";
 import type { HighlightMenu as HighlightMenuView } from "@/components/annotations/HighlightMenu";
 import type { SelectionToolbar as SelectionToolbarView, SelectionToolbarHandle } from "@/components/reader/SelectionToolbar";
@@ -43,6 +44,56 @@ export function OpeningNotice(props: ComponentProps<typeof OpeningNoticeView>) {
   return Loaded ? <Loaded {...props} /> : null;
 }
 export const GlanceCard = lazyView(loadGlance);
+/** The chapters column while its code is on its way or failed to load. A floating one closes like the real drawer: close button, Esc, click outside. */
+function ChaptersPlaceholder({ failed, docked, shortcut, onClose }: { failed: boolean; docked: boolean; shortcut: string; onClose(): void }) {
+  const navRef = useRef<HTMLElement>(null);
+  const retryRef = useRef<HTMLButtonElement>(null);
+  /* When the failure shows, focus goes to Retry, so the keys work at once. */
+  useEffect(() => {
+    if (failed && !docked) retryRef.current?.focus();
+  }, [failed, docked]);
+  /* A click outside closes the floating column. The header button that toggles it handles its own press. */
+  useEffect(() => {
+    if (docked) return;
+    const onPointerDown = (event: PointerEvent) => {
+      const target = event.target as Element;
+      if (!navRef.current?.contains(target) && !target.closest?.("[data-toc-toggle]")) onClose();
+    };
+    window.addEventListener("pointerdown", onPointerDown, true);
+    return () => window.removeEventListener("pointerdown", onPointerDown, true);
+  }, [docked, onClose]);
+  return (
+    <nav
+      ref={navRef}
+      aria-label="Chapters"
+      aria-busy={!failed}
+      onKeyDown={(event) => {
+        if (event.key === "Escape" && !docked) {
+          event.stopPropagation();
+          onClose();
+        }
+      }}
+      className={clsx("flex flex-col pr-2", docked ? "h-full w-[var(--toc-width)]" : "absolute inset-y-0 left-0 z-30 w-[min(var(--toc-width),calc(100%-48px))] rounded-r-xl bg-panel shadow-dialog")}
+    >
+      <div className="flex h-11 shrink-0 items-center gap-2 pl-3 pr-1">
+        <h2 className="text-section text-paper">Chapters</h2>
+        <span className="flex-1" />
+        <IconButton label={`Close chapters (${shortcut})`} size="sm" onClick={onClose}>
+          <X />
+        </IconButton>
+      </div>
+      {failed ? (
+        <div role="status" className="flex flex-col items-start gap-2 px-3 text-label text-dim">
+          The chapters did not load.
+          <Button ref={retryRef} size="sm" onClick={() => loadToc.preload()}>
+            Retry
+          </Button>
+        </div>
+      ) : null}
+    </nav>
+  );
+}
+
 /** Memo, as the drawer is: the page re-renders often and the drawer reads the reading place from its own store. */
 export const TocDrawer = memo(function TocDrawer(props: ComponentProps<typeof TocDrawerView>) {
   /* It loads as the page mounts, so a column restored open starts at once. Until it arrives, the column shows its heading and keeps its width. */
@@ -61,21 +112,7 @@ export const TocDrawer = memo(function TocDrawer(props: ComponentProps<typeof To
   }, [open]);
   if (Loaded) return <Loaded {...props} focusOnOpen={asked} />;
   if (!open || !(props.docked || failed)) return null;
-  return (
-    <nav aria-label="Chapters" aria-busy={!failed} className={clsx("flex flex-col pr-2", props.docked ? "h-full w-[var(--toc-width)]" : "absolute inset-y-0 left-0 z-30 w-[min(var(--toc-width),calc(100%-48px))] rounded-r-xl bg-panel shadow-dialog")}>
-      <div className="flex h-11 shrink-0 items-center pl-3">
-        <h2 className="text-section text-paper">Chapters</h2>
-      </div>
-      {failed ? (
-        <div role="status" className="flex flex-col items-start gap-2 px-3 text-label text-dim">
-          The chapters did not load.
-          <Button size="sm" onClick={() => loadToc.preload()}>
-            Retry
-          </Button>
-        </div>
-      ) : null}
-    </nav>
-  );
+  return <ChaptersPlaceholder failed={failed} docked={props.docked} shortcut={props.shortcut} onClose={props.onClose} />;
 });
 
 type ToolbarProps = Omit<ComponentProps<typeof SelectionToolbarView>, "ref"> & { ref: Ref<SelectionToolbarHandle> };

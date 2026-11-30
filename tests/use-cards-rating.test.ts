@@ -84,4 +84,35 @@ describe("rating a card", () => {
     expect(bodies.map((body) => body.reps)).toEqual([0, 0]);
     expect(cards().sets[0].schedule.reps).toBe(1);
   });
+
+  it("counts a rating the server ignored as not saved, and shows the server's card", async () => {
+    const cards = await mountCards();
+    /* The server answers 200 with the card as it was: it dropped the rating. */
+    vi.stubGlobal("fetch", async () => new Response(JSON.stringify({ cardSets: [set] }), { status: 200 }));
+    let saved: boolean | undefined;
+    await act(async () => void (saved = await cards().change(review(0))));
+    expect(saved).toBe(false);
+    expect(cards().notice?.kind).toBe("error");
+    expect(cards().sets[0].schedule.reps).toBe(0);
+  });
+
+  it("takes the card from the reload when the reload worked, not the card from before the rating", async () => {
+    const cards = await mountCards();
+    const served = { ...set, cues: set.cues.map((cue) => ({ ...cue, question: "Edited on the server?" })) } as CardSet;
+    vi.stubGlobal("fetch", async (url: string, init?: RequestInit) => {
+      if (init?.method === "PATCH" && JSON.parse(String(init.body)).op === "edit-cue") return new Promise(() => {});
+      if (init?.method === "PATCH") throw new Error("offline");
+      return new Response(JSON.stringify({ cardSets: [served] }), { status: 200 });
+    });
+    let saved: boolean | undefined;
+    /* A second change is queued behind the rating, so the reload answer is not applied as a whole: only the rollback decides. */
+    await act(async () => {
+      const rated = cards().change(review(0));
+      void cards().change({ op: "edit-cue", setId: set.id, cueId: set.cues[0].id, question: "Local edit?", answer: "A" });
+      saved = await rated;
+    });
+    expect(saved).toBe(false);
+    expect(cards().sets[0].schedule.reps).toBe(0);
+    expect(cards().sets[0].cues[0].question).toBe("Edited on the server?");
+  });
 });

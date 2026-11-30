@@ -124,7 +124,7 @@ export function BookWorkspace({
   }, [book.id]);
 
   const { providers, current: provider, choose: chooseProvider, models, chooseModel, unavailable } = useProviders(saved.provider, saved.models);
-  /* Goes up each time the reader mounts. Its code can arrive after the first render, and the saved highlights are drawn then. */
+  /* Goes up when the reader code arrives after the first render. The saved highlights are drawn then. A reader that was there at once does not count. */
   const [readerAttached, setReaderAttached] = useState(0);
   const attachReader = useCallback(() => setReaderAttached((n) => n + 1), []);
   const annotations = useAnnotations(book.id, { highlights: initialState.highlights, notes: initialState.notes }, readerRef, readerAttached);
