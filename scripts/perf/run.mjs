@@ -34,6 +34,8 @@ const repo = path.resolve(args.root && args.root !== "true" ? args.root : harnes
 const require = createRequire(path.join(repo, "package.json"));
 // --app-args="<switches>": extra Chromium or Electron switches for the app launch, space separated.
 const APP_ARGS = (args["app-args"] && args["app-args"] !== "true" ? args["app-args"] : "").split(/\s+/).filter(Boolean);
+// --screenshot=<dir>: save run<N>-library.png and run<N>-book.png (Electron phase).
+const SHOT_DIR = args.screenshot && args.screenshot !== "true" ? path.resolve(args.screenshot) : null;
 const ONLY = new Set((args.only ?? "bundle,server,electron").split(","));
 const RUNS = Number(args.runs ?? 3);
 const N = Number(args.n ?? 30);
@@ -370,6 +372,15 @@ const INSTALL = `(() => {
   addEventListener('pointerdown', (e) => { P.marks.click = e.timeStamp; }, true);
 })()`;
 
+const shot = async (cdp, name) => {
+  if (!SHOT_DIR) return;
+  try {
+    fs.mkdirSync(SHOT_DIR, { recursive: true });
+    const r = await cdp.send("Page.captureScreenshot", { format: "png" });
+    fs.writeFileSync(path.join(SHOT_DIR, name), Buffer.from(r.data, "base64"));
+  } catch (e) { log("screenshot failed", name, e.message); }
+};
+
 const runElectron = async (tmp, ud, book, runIndex) => {
   const probeDir = path.join(ud.dir, `probe-${runIndex}`); fs.mkdirSync(probeDir);
   const port = await freePort();
@@ -420,6 +431,15 @@ const runElectron = async (tmp, ud, book, runIndex) => {
     await sleep(1500);
     const mainPid = el.pid;
     const serverPid = tree(mainPid).find((p) => kindOf(p, mainPid) === "server")?.pid;
+    // Library page footprint. Read at once, then click, so the book click happens at the same time as before this change (book metrics stay comparable with old CSV rows).
+    {
+      const lp = tree(mainPid);
+      const lfp = footprintByPid(lp.map((p) => p.pid));
+      m.footprint_library_total = lfp ? Object.values(lfp).reduce((s, v) => s + v, 0) : null;
+      const rl = lp.filter((p) => kindOf(p, mainPid) === "renderer" && lfp?.[p.pid] != null);
+      m.renderer_library_fp = rl.length ? rl.reduce((s, p) => s + lfp[p.pid], 0) : null; // null when the renderer has no footprint value
+      await shot(cdp, `run${runIndex}-library.png`);
+    }
     resetLag([mainPid, serverPid].filter(Boolean));
     const link = await cdp.eval(`(() => { const a = document.querySelector('a[href="/book/${book.id}"]') || document.querySelector('a[href^="/book/"]'); const r = a.getBoundingClientRect(); return { x: r.x + r.width / 2, y: r.y + r.height / 2, href: a.getAttribute('href') }; })()`);
     const openedAtMark = await cdp.eval(`performance.now()`);
@@ -480,9 +500,11 @@ const runElectron = async (tmp, ud, book, runIndex) => {
     const fp = footprintByPid(procs.map((p) => p.pid));
     m.footprint_total = fp ? Object.values(fp).reduce((s, v) => s + v, 0) : null;
     m.footprint = {};
-    if (fp) for (const p of procs) m.footprint[kindOf(p, mainPid)] = (m.footprint[kindOf(p, mainPid)] ?? 0) + (fp[p.pid] ?? 0);
+    if (fp) for (const p of procs) if (fp[p.pid] != null) m.footprint[kindOf(p, mainPid)] = (m.footprint[kindOf(p, mainPid)] ?? 0) + fp[p.pid]; // a kind with no footprint value stays absent
     m.app_metrics_ws = (idle.main?.[0]?.appMetrics ?? []).reduce((s, p) => s + p.workingSetKB, 0) / 1024;
     m.procs = procs.length;
+    // The screenshot comes after the memory read, because it raises the GPU footprint (measured).
+    await shot(cdp, `run${runIndex}-book.png`);
     if (process.env.PERF_DEBUG) log(procs.map((p) => `${kindOf(p, mainPid)} ${p.pid} fp=${fp?.[p.pid]?.toFixed(1) ?? "?"}MB ${p.cmd.slice(0, 110)}`).join("\n"));
   } finally {
     cdp?.close();
@@ -522,6 +544,8 @@ const phaseElectron = async (tmp) => {
   add("renderer.cls", med("cls"), "score", note());
   for (const kind of ["main", "renderer", "gpu", "utility", "server", "claude_cli"]) add(`mem.${kind}_rss_mb`, median(runs.map((r) => r.rss[kind]).filter((v) => typeof v === "number")), "MB", note(kind === "server" ? "Next server" : kind === "claude_cli" ? "glance worker: a claude CLI the server starts when a book opens (warmGlance)" : ""));
   for (const kind of ["main", "renderer", "gpu", "utility", "server", "claude_cli", "other"]) add(`mem.${kind}_footprint_mb`, median(runs.map((r) => r.footprint?.[kind]).filter((v) => typeof v === "number")), "MB", note(""));
+  add("mem.renderer_library_footprint_mb", med("renderer_library_fp"), "MB", note("renderer footprint on the library page, read right before the book opens"));
+  add("mem.total_library_footprint_mb", med("footprint_library_total"), "MB", note("all processes, same point"));
   add("renderer.js_heap_used_mb", med("js_heap_used"), "MB", note("renderer V8 heap in use, book open, idle 10 s (CDP Runtime.getHeapUsage)"));
   add("renderer.js_heap_total_mb", med("js_heap_total"), "MB", note("renderer V8 heap reserved, same point"));
   add("mem.total_rss_mb", med("rss_total"), "MB", note(`${med("procs")} processes, book open, idle 10 s. ps RSS counts shared pages in each process, so it is high`));
@@ -577,5 +601,6 @@ const printTable = () => {
     fs.rmSync(tmp, { recursive: true, force: true });
   }
   printTable();
-  if (args["no-csv"] !== "true") writeCsv();
+  if (SHOT_DIR) log("results.csv skipped: screenshots change memory (GPU footprint)");
+  else if (args["no-csv"] !== "true") writeCsv();
 })();

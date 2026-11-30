@@ -15,7 +15,8 @@ Run `npm run perf`. The harness measures the production build, not the dev serve
 - It preloads `scripts/perf/probe.cjs` with `NODE_OPTIONS`. The probe reads event loop delay and Electron app metrics. The app code does not change.
 - It prints a table and appends rows to `docs/perf/results.csv`: `date,commit,metric,value,unit,target`.
 
-Options: `--only=bundle,server,electron`, `--runs=3`, `--n=30`, `--book=<id>`, `--data=<folder>`, `--no-csv`, `--build`, `--app-args="<switches>"` (extra Chromium switches for the app launch, space separated, for experiments).
+Options: `--only=bundle,server,electron`, `--runs=3`, `--n=30`, `--book=<id>`, `--data=<folder>`, `--no-csv`, `--build`, `--app-args="<switches>"` (extra Chromium switches for the app launch, space separated, for experiments), `--screenshot=<dir>` (save `run<N>-library.png` and `run<N>-book.png` at the two memory points). Screenshots raise the GPU process footprint (about 54 → 279 MB, measured), so do not use `--screenshot` in a run whose memory numbers you keep. With `--screenshot` the harness does not write `results.csv`.
+Set `MARGO_NO_LOW_END=1` to start the app without the `enable-low-end-device-mode` switch (for A/B tests, or a quick fix if a feature breaks).
 Use `--root <dir>` to measure another checkout, for example a clean worktree. The harness files stay in this checkout. The `commit` column is the commit of the measured checkout.
 
 ## Metrics and targets
@@ -32,6 +33,8 @@ Use `--root <dir>` to measure another checkout, for example a clean worktree. Th
 | `mem.total_rss_mb` | Sum of `ps` RSS for the Electron process tree, with a book open and 10 s idle. | 300 | 500 |
 | `mem.total_footprint_mb` | macOS `footprint` of the same processes. This is the number Activity Monitor shows. Prefer it. | 300 | 500 |
 | `mem.<kind>_footprint_mb` | The macOS `footprint` of each process kind (main, renderer, gpu, utility, server, `claude` worker, other). Sums to `mem.total_footprint_mb`. | | |
+| `mem.renderer_library_footprint_mb` | The `footprint` of the renderer on the library page, read right before the book opens. | | |
+| `mem.total_library_footprint_mb` | The `footprint` of all processes at the same point. | | |
 | `renderer.js_heap_used_mb` | Renderer V8 heap in use, with a book open and 10 s idle (CDP `Runtime.getHeapUsage`). | | |
 | `renderer.js_heap_total_mb` | Renderer V8 heap reserved, at the same point. | | |
 | `mem.<kind>_rss_mb` | The same, for main, renderer, gpu, utility, server, and the glance `claude` worker. | | |

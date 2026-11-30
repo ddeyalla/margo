@@ -30,6 +30,13 @@ const oldUserData = path.join(app.getPath("appData"), "rigg learn");
 if (!process.env.MARGO_USER_DATA && !fs.existsSync(margoUserData) && fs.existsSync(oldUserData)) fs.renameSync(oldUserData, margoUserData);
 app.setPath("userData", process.env.MARGO_USER_DATA || margoUserData);
 const userData = app.getPath("userData");
+
+/* Chromium switches must be set before the app is ready.
+ * This switch makes Chromium use smaller caches. The renderer footprint fell from about 208 to about
+ * 177 MB with an EPUB book open, and from about 300 to about 261 MB with a PDF book open
+ * (measured, 2 runs each). Scroll frame p95 and INP did not change. Book-page screenshots differed
+ * in at most 10 pixels. Set MARGO_NO_LOW_END=1 to turn it off (A/B tests, or a quick fix if a feature breaks). */
+if (process.env.MARGO_NO_LOW_END !== "1") app.commandLine.appendSwitch("enable-low-end-device-mode");
 const dataDir = path.join(userData, "data");
 const logPath = path.join(userData, "server.log");
 const pidPath = path.join(userData, "server.pid");
