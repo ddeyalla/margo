@@ -3,7 +3,7 @@
 import { useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { ArrowUp, Check } from "lucide-react";
-import { Markdown, StreamingMarkdown } from "@/components/chat/Markdown";
+import { LazyMarkdown as Markdown, LazyStreamingMarkdown as StreamingMarkdown, preloadMarkdown, useMarkdownLoaded } from "@/components/chat/LazyMarkdown";
 import { useProviders } from "@/components/chat/useProviders";
 import { Button, IconButton, Spinner } from "@/components/ui";
 import { takeLines } from "@/lib/client/chat";
@@ -65,6 +65,12 @@ export function PlanChat({
   /* Set at once, before a render shows `busy`, so a second Enter in the same moment can't start a second turn. */
   const sending = useRef(false);
   const mounted = useRef(true);
+  /* The Markdown code starts to load at once. A saved chat shows no raw source: its messages wait for the code. */
+  useEffect(() => {
+    void preloadMarkdown();
+  }, []);
+  const markdownLoaded = useMarkdownLoaded();
+  const [savedCount] = useState(initialPlan?.messages.length ?? 0);
   useEffect(() => {
     mounted.current = true;
     return () => {
@@ -133,7 +139,7 @@ export function PlanChat({
 
   useEffect(() => {
     if (following.current) bottom.current?.scrollIntoView({ block: "end" });
-  }, [plan?.messages.length, streaming]);
+  }, [plan?.messages.length, streaming, markdownLoaded]);
 
   const latestRoadmap = plan?.messages.findLastIndex((message) => message.role === "assistant" && message.roadmap) ?? -1;
 
@@ -166,7 +172,7 @@ export function PlanChat({
           </div>
         ) : (
           <div key={index} className="flex flex-col gap-3 text-callout leading-relaxed text-prose">
-            <Markdown text={withoutRoadmap(message.content) || (message.partial ? "*Stopped.*" : "")} />
+            <Markdown text={withoutRoadmap(message.content) || (message.partial ? "*Stopped.*" : "")} hold={index < savedCount} />
             {message.roadmap ? (
               <RoadmapCard
                 roadmap={message.roadmap}

@@ -6,6 +6,7 @@ import remarkMath from "remark-math";
 import { citedNumber } from "@/lib/shared/quotes";
 import { BOARD_FENCE } from "@/lib/shared/boards";
 import { AnswerBoard, BoardChanges, BoardChangesWriting } from "./BoardChanges";
+import { markdownBoxClass } from "./boxClass";
 import { Diagram } from "./Diagram";
 import { CitationLink } from "./Quotes";
 import { settledStarts } from "./settled";
@@ -15,7 +16,10 @@ type Tag = keyof JSX.IntrinsicElements;
 
 /* Whether these blocks are the part of a streaming answer still being written. Marked in the DOM rather than by
    a different set of components, so a block keeps its node when it settles and doesn't fade in a second time. */
-const Live = createContext(false);
+const Live = createContext<boolean | "seen">(false);
+
+/* A block that was on screen before the renderer loaded. With no transition, the `@starting-style` fade in globals.css does not run for it. */
+const SEEN_STYLE = { transition: "none" } as const;
 
 /* The text of an answer that was stopped before it finished, or null. Its last fence may never have been closed. */
 const Stopped = createContext<string | null>(null);
@@ -34,7 +38,7 @@ const styled = <T extends Tag>(tag: T, className: string, extra?: JSX.IntrinsicE
     void node;
     const live = useContext(Live);
     const Element = tag as ElementType;
-    return <Element {...extra} {...props} data-live={live ? "" : undefined} className={className} />;
+    return <Element {...extra} {...props} data-live={live === true ? "" : undefined} data-seen={live === "seen" ? "" : undefined} style={live === "seen" ? SEEN_STYLE : props.style} className={className} />;
   };
 
 const preClass =
@@ -53,7 +57,7 @@ const fenceSource = (node: Element | undefined, language: string): string | null
 /* A code block, or a diagram once its fence has closed: while the part being written is still arriving it stays
    code. The tutor's board changes are never shown as their JSON: they are a card, writing while they arrive. */
 function Pre(props: JSX.IntrinsicElements["pre"] & ExtraProps) {
-  const live = useContext(Live);
+  const live = useContext(Live) === true;
   const stopped = useContext(Stopped);
   const changes = useContext(AnswerBoard);
   if (fenceSource(props.node, BOARD_FENCE) !== null) {
@@ -124,7 +128,7 @@ const Blocks = memo(function Blocks({ text }: { text: string }) {
   );
 });
 
-const boxClass = "min-w-0 break-words text-body text-paper";
+const boxClass = markdownBoxClass;
 
 /** An assistant reply or a note: plain body text, no bubble. Memoised so a streaming answer doesn't re-parse earlier messages. */
 export const Markdown = memo(function Markdown({ text, partial = false }: { text: string; partial?: boolean }) {
@@ -142,14 +146,16 @@ export const Markdown = memo(function Markdown({ text, partial = false }: { text
  * being written is parsed again per update. The part being written is keyed by its own start, so when it
  * settles it keeps its nodes, and only blocks that arrive already finished fade in.
  */
-export function StreamingMarkdown({ text }: { text: string }) {
+export function StreamingMarkdown({ text, instant = false }: { text: string; instant?: boolean }) {
   const starts = [0, ...settledStarts(text)];
+  /* With `instant`, the blocks there at mount are already on screen, so they do not fade in. */
+  const [seenBefore] = useState(() => (instant ? text.length : 0));
   return (
     <div className={`${boxClass} settle-fade`}>
       {starts.map((start, i) => {
         const tail = i === starts.length - 1;
         return (
-          <Live key={start} value={tail}>
+          <Live key={start} value={tail || (start < seenBefore ? "seen" : false)}>
             <Blocks text={text.slice(start, tail ? undefined : starts[i + 1])} />
           </Live>
         );

@@ -28,7 +28,7 @@ describe("settledStarts", () => {
 describe("StreamingMarkdown", () => {
   let host: HTMLDivElement;
   let root: Root;
-  const render = (text: string) => act(() => root.render(createElement(StreamingMarkdown, { text })));
+  const render = (text: string, instant = false) => act(() => root.render(createElement(StreamingMarkdown, { text, instant })));
   const blocks = () => Array.from(host.firstElementChild!.children) as HTMLElement[];
 
   beforeEach(() => {
@@ -67,6 +67,19 @@ describe("StreamingMarkdown", () => {
     expect(b.dataset.live).toBeUndefined();
     expect(c.dataset.live).toBeUndefined();
     expect(d.dataset.live).toBe("");
+  });
+
+  it("marks blocks there at mount as seen, so a late swap does not fade them again", () => {
+    render("One\n\nTwo\n", true);
+    const [one, tail] = blocks();
+    expect(one.dataset.seen).toBe("");
+    expect(one.style.transition).toBe("none");
+    expect(tail.dataset.live).toBe("");
+    render("One\n\nTwo\n\nThree\n\nLast\n", true);
+    const added = blocks()[2];
+    expect(added.textContent).toBe("Three");
+    expect(added.dataset.seen).toBeUndefined();
+    expect(added.dataset.live).toBeUndefined();
   });
 
   it("does not touch settled blocks while the tail grows", () => {
