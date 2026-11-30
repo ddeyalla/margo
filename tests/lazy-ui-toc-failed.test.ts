@@ -6,9 +6,10 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
 /* Counts the tries to load the drawer code. Each try fails. */
-const tries = vi.hoisted(() => ({ count: 0 }));
-vi.mock("@/components/book/TocDrawer", () => {
+const tries = vi.hoisted(() => ({ count: 0, gate: null as Promise<void> | null }));
+vi.mock("@/components/book/TocDrawer", async () => {
   tries.count++;
+  if (tries.gate) await tries.gate;
   throw new Error("offline");
 });
 
@@ -45,10 +46,21 @@ describe("the chapters when their code cannot load", () => {
   it("tries again when the reader opens the chapters after a failed load", async () => {
     const { container, root } = await mount(h(TocDrawer, props(false)));
     await vi.waitFor(() => expect(tries.count).toBeGreaterThan(0));
-    await new Promise((resolve) => setTimeout(resolve, 20));
+    /* Let the failed try settle inside act, so the open below is a new try and not the one in flight. */
+    await act(async () => {
+      for (let i = 0; i < 5; i++) await Promise.resolve();
+    });
     const before = tries.count;
+    let release!: () => void;
+    tries.gate = new Promise<void>((resolve) => (release = resolve));
     await act(async () => root.render(h(TocDrawer, props(true, false))));
     await vi.waitFor(() => expect(tries.count).toBe(before + 1));
+    /* The retry is in flight: the column stays up. */
+    expect(container.querySelector("nav[aria-label='Chapters']")).not.toBeNull();
+    await act(async () => {
+      tries.gate = null;
+      release();
+    });
     await vi.waitFor(() => expect(container.textContent).toContain("did not load"));
   });
 
@@ -64,5 +76,24 @@ describe("the chapters when their code cannot load", () => {
     expect(onClose).toHaveBeenCalledTimes(2);
     await act(async () => void document.body.dispatchEvent(new Event("pointerdown", { bubbles: true })));
     expect(onClose).toHaveBeenCalledTimes(3);
+  });
+
+  it("keeps the floating column up and focused while a retry runs, and puts focus back on Retry when it fails", async () => {
+    const { container } = await mount(h(TocDrawer, props(true, false)));
+    await vi.waitFor(() => expect(container.textContent).toContain("did not load"));
+    let release!: () => void;
+    tries.gate = new Promise<void>((resolve) => (release = resolve));
+    const retry = [...container.querySelectorAll("button")].find((button) => button.textContent === "Retry")!;
+    await act(async () => retry.click());
+    const nav = container.querySelector("nav[aria-label='Chapters']");
+    expect(nav).not.toBeNull();
+    expect(nav?.getAttribute("aria-busy")).toBe("true");
+    expect(document.activeElement).toBe(nav);
+    await act(async () => {
+      tries.gate = null;
+      release();
+    });
+    await vi.waitFor(() => expect(container.textContent).toContain("did not load"));
+    expect(document.activeElement?.textContent).toBe("Retry");
   });
 });

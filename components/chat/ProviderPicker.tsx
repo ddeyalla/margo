@@ -15,7 +15,7 @@ function PlainPill({ providers, current, models, ...shell }: ProviderPickerProps
   /* A click tries the load again. Say so, as the menu will not open until it works. */
   const retry = shell.failed ? "The menu did not load. Click to try again." : undefined;
   return (
-    <button type="button" aria-label={retry ? `Tutor: ${label}. ${retry}` : `Tutor: ${label}`} title={retry} aria-haspopup="menu" aria-expanded={false} className={TRIGGER_CLASS} {...shellHandlers(shell)}>
+    <button type="button" aria-label={`Tutor: ${label}`} title={retry} aria-haspopup="menu" aria-expanded={false} className={TRIGGER_CLASS} {...shellHandlers(shell)}>
       <PillBody label={label} />
     </button>
   );

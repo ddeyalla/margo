@@ -33,6 +33,8 @@ describe("saved highlights when the reader arrives late", () => {
     reader.current = handle;
     await act(async () => root.render(h(Probe, { attached: 1 })));
     expect(handle.showHighlight).toHaveBeenCalledTimes(1);
+    /* Saved highlights are not new ones, so the second argument is false. */
+    expect(handle.showHighlight).toHaveBeenCalledWith(highlight, false);
     await act(async () => root.render(h(Probe, { attached: 2 })));
     expect(handle.showHighlight).toHaveBeenCalledTimes(1);
   });

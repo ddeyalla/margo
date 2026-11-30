@@ -54,7 +54,7 @@ describe("the chapters while their code loads", () => {
     const restored = await mount(h(TocDrawer, tocProps(true)));
     const asked = await mount(h(TocDrawer, tocProps(false)));
     await act(async () => asked.root.render(h(TocDrawer, tocProps(true))));
-    expect(asked.container.querySelector("[aria-busy]")).not.toBeNull();
+    expect(asked.container.querySelector("[aria-busy='true']")).not.toBeNull();
     await act(async () => gate.open());
     await vi.waitFor(() => expect(asked.container.querySelector("#toc")).not.toBeNull());
     expect(asked.container.querySelector("#toc")?.getAttribute("data-focus")).toBe("true");

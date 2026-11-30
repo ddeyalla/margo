@@ -1,6 +1,6 @@
 "use client";
 
-import { createContext, use, useState, type ComponentProps, type ComponentType } from "react";
+import { createContext, use, useRef, useState, type ComponentProps, type ComponentType } from "react";
 import { Search } from "lucide-react";
 import type { SearchDialog as SearchDialogView } from "@/components/search/SearchDialog";
 import type { TypedAhead } from "@/components/search/shortcut";
@@ -72,6 +72,12 @@ export const FocusRecap = lazySheet(loadRecap, (props) => props.onSkip);
 
 /** The plain search box. It takes the keys typed before the dialog loads, and the dialog starts from them. */
 function SearchShell({ opener, failed, onType, onRetry, onClose }: { opener: HTMLElement | null; failed: boolean; onType(typed: TypedAhead): void; onRetry(): void; onClose(): void }) {
+  const inputRef = useRef<HTMLInputElement>(null);
+  /* Retry takes its own button away, so focus goes back to the field first. */
+  const retry = () => {
+    inputRef.current?.focus();
+    onRetry();
+  };
   /* Read from the field itself at each change and each move of the caret, so the dialog starts from the real selection. */
   const hand = (field: HTMLInputElement) => onType({ value: field.value, caret: field.selectionStart ?? field.value.length, end: field.selectionEnd ?? undefined });
   return (
@@ -84,6 +90,7 @@ function SearchShell({ opener, failed, onType, onRetry, onClose }: { opener: HTM
       <div className="flex shrink-0 items-center gap-2.5 border-b border-line px-4">
         <Search aria-hidden className="size-4 shrink-0 text-dim" />
         <input
+          ref={inputRef}
           data-autofocus
           aria-label="Search the library"
           onChange={(event) => hand(event.currentTarget)}
@@ -95,7 +102,7 @@ function SearchShell({ opener, failed, onType, onRetry, onClose }: { opener: HTM
       {failed ? (
         <p role="status" className="flex items-center gap-2 px-4 py-3 text-label text-dim">
           Search did not load. Your text is kept.
-          <button type="button" onClick={onRetry} className="underline hover:text-paper">
+          <button type="button" onClick={retry} className="underline hover:text-paper">
             Retry
           </button>
         </p>

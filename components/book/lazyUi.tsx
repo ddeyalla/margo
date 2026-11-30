@@ -44,13 +44,15 @@ export function OpeningNotice(props: ComponentProps<typeof OpeningNoticeView>) {
   return Loaded ? <Loaded {...props} /> : null;
 }
 export const GlanceCard = lazyView(loadGlance);
-/** The chapters column while its code is on its way or failed to load. A floating one closes like the real drawer: close button, Esc, click outside. */
-function ChaptersPlaceholder({ failed, docked, shortcut, onClose }: { failed: boolean; docked: boolean; shortcut: string; onClose(): void }) {
+/** The chapters column while its code is on its way or failed to load. It closes like the real drawer: close button, Esc, and, when floating, click outside. */
+function ChaptersPlaceholder({ failed, docked, shortcut, onClose, onRetry }: { failed: boolean; docked: boolean; shortcut: string; onClose(): void; onRetry(): void }) {
   const navRef = useRef<HTMLElement>(null);
   const retryRef = useRef<HTMLButtonElement>(null);
-  /* When the failure shows, focus goes to Retry, so the keys work at once. */
+  /* When the failure shows, focus goes to Retry, so the keys work at once. While a retry runs, it stays on the column. */
   useEffect(() => {
-    if (failed && !docked) retryRef.current?.focus();
+    if (docked) return;
+    if (failed) retryRef.current?.focus();
+    else navRef.current?.focus({ preventScroll: true });
   }, [failed, docked]);
   /* A click outside closes the floating column. The header button that toggles it handles its own press. */
   useEffect(() => {
@@ -62,18 +64,19 @@ function ChaptersPlaceholder({ failed, docked, shortcut, onClose }: { failed: bo
     window.addEventListener("pointerdown", onPointerDown, true);
     return () => window.removeEventListener("pointerdown", onPointerDown, true);
   }, [docked, onClose]);
-  return (
+  const nav = (
     <nav
       ref={navRef}
       aria-label="Chapters"
       aria-busy={!failed}
+      tabIndex={-1}
       onKeyDown={(event) => {
-        if (event.key === "Escape" && !docked) {
+        if (event.key === "Escape") {
           event.stopPropagation();
           onClose();
         }
       }}
-      className={clsx("flex flex-col pr-2", docked ? "h-full w-[var(--toc-width)]" : "absolute inset-y-0 left-0 z-30 w-[min(var(--toc-width),calc(100%-48px))] rounded-r-xl bg-panel shadow-dialog")}
+      className={clsx("flex flex-col pr-2 outline-none", docked ? "h-full w-[var(--toc-width)]" : "absolute inset-y-0 left-0 z-30 w-[min(var(--toc-width),calc(100%-48px))] rounded-r-xl bg-panel shadow-dialog")}
     >
       <div className="flex h-11 shrink-0 items-center gap-2 pl-3 pr-1">
         <h2 className="text-section text-paper">Chapters</h2>
@@ -85,12 +88,28 @@ function ChaptersPlaceholder({ failed, docked, shortcut, onClose }: { failed: bo
       {failed ? (
         <div role="status" className="flex flex-col items-start gap-2 px-3 text-label text-dim">
           The chapters did not load.
-          <Button ref={retryRef} size="sm" onClick={() => loadToc.preload()}>
+          <Button
+            ref={retryRef}
+            size="sm"
+            onClick={() => {
+              /* The retry takes this button away. A floating column keeps focus, so Esc still closes it. A docked one hands the keys to the book. */
+              if (!docked) navRef.current?.focus({ preventScroll: true });
+              onRetry();
+            }}
+          >
             Retry
           </Button>
         </div>
       ) : null}
     </nav>
+  );
+  if (docked) return nav;
+  /* The floating column has a scrim, as the real drawer has. */
+  return (
+    <>
+      <div aria-hidden className="absolute inset-0 z-30 bg-scrim" />
+      {nav}
+    </>
   );
 }
 
@@ -102,17 +121,30 @@ export const TocDrawer = memo(function TocDrawer(props: ComponentProps<typeof To
   /* The reader opened the chapters while the code was on its way. The drawer then takes the keys, as it does when it is open already. A column restored open does not. */
   const [asked, setAsked] = useState(false);
   const [wasOpen, setWasOpen] = useState(open);
+  /* A try after a failure is running. The floating column stays up meanwhile, so it does not look closed. */
+  const [retrying, setRetrying] = useState(false);
+  /* The try failed again: the failure shows. This runs first, so an open in the same render starts a new try. */
+  const [wasFailed, setWasFailed] = useState(failed);
+  if (failed !== wasFailed) {
+    setWasFailed(failed);
+    if (failed) setRetrying(false);
+  }
   if (open !== wasOpen) {
     setWasOpen(open);
     setAsked(open && !Loaded);
+    /* An open request after a failed load is a new try. */
+    if (open && failed) setRetrying(true);
   }
-  /* An open request after a failed load is a new try. */
+  const retry = () => {
+    setRetrying(true);
+    loadToc.preload();
+  };
   useEffect(() => {
     if (open && loadToc.state().failed) loadToc.preload();
   }, [open]);
   if (Loaded) return <Loaded {...props} focusOnOpen={asked} />;
-  if (!open || !(props.docked || failed)) return null;
-  return <ChaptersPlaceholder failed={failed} docked={props.docked} shortcut={props.shortcut} onClose={props.onClose} />;
+  if (!open || !(props.docked || failed || retrying)) return null;
+  return <ChaptersPlaceholder failed={failed} docked={props.docked} shortcut={props.shortcut} onClose={props.onClose} onRetry={retry} />;
 });
 
 type ToolbarProps = Omit<ComponentProps<typeof SelectionToolbarView>, "ref"> & { ref: Ref<SelectionToolbarHandle> };

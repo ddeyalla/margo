@@ -115,18 +115,21 @@ describe("deferTrigger", () => {
     expect(container.querySelector("#trigger")?.getAttribute("data-open")).toBe("false");
   });
 
-  it("counts a press and its click once", async () => {
+  it("holds the plain trigger while a press lasts, then opens the popup once after the click", async () => {
     const gate = deferred<typeof Full>();
     const Trigger = deferTrigger(createLoader(() => gate.promise), Shell);
     const { container } = await mount(h(Trigger, { label: "Aa" }));
     const trigger = container.querySelector<HTMLElement>("#trigger")!;
     await act(async () => void trigger.dispatchEvent(new MouseEvent("pointerdown", { bubbles: true, button: 0 })));
+    /* The code arrives inside the press: the plain trigger stays, so the click lands on it. */
+    await act(async () => gate.resolve(Full));
+    expect(container.querySelector("[data-shell]")).not.toBeNull();
     await act(async () => {
       press(trigger, "pointerup");
       trigger.click();
     });
-    await act(async () => gate.resolve(Full));
-    await vi.waitFor(() => expect(container.querySelector("#trigger")?.getAttribute("data-open")).toBe("true"));
+    await vi.waitFor(() => expect(container.querySelector("[data-shell]")).toBeNull());
+    expect(container.querySelector("#trigger")?.getAttribute("data-open")).toBe("true");
   });
 
   it("forgets a click that waited too long", async () => {
