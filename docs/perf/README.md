@@ -15,7 +15,7 @@ Run `npm run perf`. The harness measures the production build, not the dev serve
 - It preloads `scripts/perf/probe.cjs` with `NODE_OPTIONS`. The probe reads event loop delay and Electron app metrics. The app code does not change.
 - It prints a table and appends rows to `docs/perf/results.csv`: `date,commit,metric,value,unit,target`.
 
-Options: `--only=bundle,server,electron`, `--runs=3`, `--n=30`, `--book=<id>`, `--data=<folder>`, `--no-csv`, `--build`.
+Options: `--only=bundle,server,electron`, `--runs=3`, `--n=30`, `--book=<id>`, `--data=<folder>`, `--no-csv`, `--build`, `--app-args="<switches>"` (extra Chromium switches for the app launch, space separated, for experiments).
 Use `--root <dir>` to measure another checkout, for example a clean worktree. The harness files stay in this checkout. The `commit` column is the commit of the measured checkout.
 
 ## Metrics and targets
@@ -31,6 +31,9 @@ Use `--root <dir>` to measure another checkout, for example a clean worktree. Th
 | `server.boot_ms` | Server spawn to first health answer. | 500 | 1500 |
 | `mem.total_rss_mb` | Sum of `ps` RSS for the Electron process tree, with a book open and 10 s idle. | 300 | 500 |
 | `mem.total_footprint_mb` | macOS `footprint` of the same processes. This is the number Activity Monitor shows. Prefer it. | 300 | 500 |
+| `mem.<kind>_footprint_mb` | The macOS `footprint` of each process kind (main, renderer, gpu, utility, server, `claude` worker, other). Sums to `mem.total_footprint_mb`. | | |
+| `renderer.js_heap_used_mb` | Renderer V8 heap in use, with a book open and 10 s idle (CDP `Runtime.getHeapUsage`). | | |
+| `renderer.js_heap_total_mb` | Renderer V8 heap reserved, at the same point. | | |
 | `mem.<kind>_rss_mb` | The same, for main, renderer, gpu, utility, server, and the glance `claude` worker. | | |
 | `lag.main_*_p99_ms`, `lag.server_*_p99_ms` | Event loop delay p99 (5 ms resolution, so the floor is about 5.5 ms). | 10 | 50 |
 | `<route>.ttfb_p50_ms`, `_p95_ms`, `.first_ms` | Time to first byte on a keep-alive connection. `first_ms` is the first request. | 50 (API), 200 (page) | 200, 600 |

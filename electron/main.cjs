@@ -10,6 +10,7 @@ const fs = require("node:fs");
 const http = require("node:http");
 const os = require("node:os");
 const path = require("node:path");
+const SERVER_FLAGS = require("./server-flags.cjs");
 
 // MARGO_PORT exists so the start path can be tested while a dev server holds 3210.
 const PORT = Number(process.env.MARGO_PORT) || 3210;
@@ -220,7 +221,7 @@ const startServer = (serverDir, shellPath) => {
   }
   const log = fs.openSync(logPath, "w");
   const serverJs = path.join(serverDir, "server.js");
-  server = spawn(process.execPath, [serverJs], {
+  server = spawn(process.execPath, [...SERVER_FLAGS, serverJs], {
     cwd: serverDir,
     env,
     stdio: ["ignore", log, log],
