@@ -7,7 +7,8 @@ const fs = require("node:fs");
 const path = require("node:path");
 
 const dir = process.env.PERF_PROBE_DIR;
-if (dir) {
+// NODE_OPTIONS also loads this file in worker threads. A worker would overwrite the main thread's file, so only the main thread writes.
+if (dir && require("node:worker_threads").isMainThread) {
   const kind = process.type === "browser" ? "main" : "server";
   const file = path.join(dir, `${kind}-${process.pid}.json`);
   const histogram = monitorEventLoopDelay({ resolution: 5 });

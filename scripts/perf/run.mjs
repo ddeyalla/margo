@@ -24,12 +24,32 @@ const args = {};
 for (let i = 0; i < rawArgs.length; i++) {
   const a = rawArgs[i];
   if (!a.startsWith("--")) continue;
-  const [k, v] = a.slice(2).split("=");
+  const eq = a.indexOf("=");
+  const k = eq < 0 ? a.slice(2) : a.slice(2, eq);
+  const v = eq < 0 ? undefined : a.slice(eq + 1);
   args[k] = v ?? (rawArgs[i + 1] && !rawArgs[i + 1].startsWith("--") && k === "root" ? rawArgs[++i] : "true");
+}
+// These options need a value. A missing or empty value stops the run before any measurement.
+for (const k of ["screenshot", "app-args", "root", "book", "data", "only", "runs", "n"]) {
+  if (k in args && (args[k] === "true" || args[k] === "")) {
+    console.error(`[perf] Option --${k} needs a value. Use --${k}=<value>.`);
+    process.exit(2);
+  }
+}
+// --runs and --n must be positive whole numbers.
+for (const k of ["runs", "n"]) {
+  if (k in args && !/^[1-9]\d*$/.test(args[k])) {
+    console.error(`[perf] Option --${k} must be a positive whole number. Got "${args[k]}".`);
+    process.exit(2);
+  }
 }
 // --root <dir>: the checkout to measure (default: this one). Its build output and node_modules are used.
 const repo = path.resolve(args.root && args.root !== "true" ? args.root : harness);
 const require = createRequire(path.join(repo, "package.json"));
+// --app-args="<switches>": extra Chromium or Electron switches for the app launch, space separated.
+const APP_ARGS = (args["app-args"] && args["app-args"] !== "true" ? args["app-args"] : "").split(/\s+/).filter(Boolean);
+// --screenshot=<dir>: save run<N>-library.png and run<N>-book.png (Electron phase).
+const SHOT_DIR = args.screenshot && args.screenshot !== "true" ? path.resolve(args.screenshot) : null;
 const ONLY = new Set((args.only ?? "bundle,server,electron").split(","));
 const RUNS = Number(args.runs ?? 3);
 const N = Number(args.n ?? 30);
@@ -105,14 +125,14 @@ const tree = (root) => {
 };
 const kindOf = (p, rootPid) =>
   p.pid === rootPid ? "main" : /--type=renderer/.test(p.cmd) ? "renderer" : /--type=gpu-process/.test(p.cmd) ? "gpu" : /--type=utility/.test(p.cmd) ? "utility" : /server\.js|next-server/.test(p.cmd) ? "server" : /claude --print/.test(p.cmd) ? "claude_cli" : "other";
-const footprintMB = (pids) => {
+const footprintByPid = (pids) => {
   const f = path.join(os.tmpdir(), `margo-fp-${process.pid}.json`);
   try {
     sh("footprint", ["-j", f, ...pids.map(String)], { stdio: ["ignore", "ignore", "ignore"] });
   } catch { /* footprint exits non-zero when a process ended */ }
   try {
     const j = JSON.parse(fs.readFileSync(f, "utf8"));
-    return j.processes.reduce((s, p) => s + p.footprint, 0) / 1048576;
+    return Object.fromEntries(j.processes.map((p) => [p.pid, p.footprint / 1048576]));
   } catch { return null; } finally { fs.rmSync(f, { force: true }); }
 };
 
@@ -239,9 +259,14 @@ const phaseBundle = () => {
 
 // ================================ Phase: server ================================
 const serverDirOf = () => path.join(repo, "dist-app/server");
+// A checkout from before server-flags.cjs (--root) starts the server with no flags.
+const serverFlags = () => {
+  const file = path.join(repo, "electron/server-flags.cjs");
+  return fs.existsSync(file) ? require(file) : [];
+};
 const spawnServer = ({ port, dataDir, probeDir, logFile }) => {
   const log = fs.openSync(logFile, "w");
-  const child = spawn(electronBinary(), [path.join(serverDirOf(), "server.js")], {
+  const child = spawn(electronBinary(), [...serverFlags(), path.join(serverDirOf(), "server.js")], {
     cwd: serverDirOf(),
     env: { ...process.env, ...probeEnv(probeDir), ELECTRON_RUN_AS_NODE: "1", PORT: String(port), HOSTNAME: "127.0.0.1", DATA_DIR: dataDir, NODE_ENV: "production" },
     stdio: ["ignore", log, log],
@@ -366,6 +391,15 @@ const INSTALL = `(() => {
   addEventListener('pointerdown', (e) => { P.marks.click = e.timeStamp; }, true);
 })()`;
 
+const shot = async (cdp, name) => {
+  if (!SHOT_DIR) return;
+  try {
+    fs.mkdirSync(SHOT_DIR, { recursive: true });
+    const r = await cdp.send("Page.captureScreenshot", { format: "png" });
+    fs.writeFileSync(path.join(SHOT_DIR, name), Buffer.from(r.data, "base64"));
+  } catch (e) { log("screenshot failed", name, e.message); }
+};
+
 const runElectron = async (tmp, ud, book, runIndex) => {
   const probeDir = path.join(ud.dir, `probe-${runIndex}`); fs.mkdirSync(probeDir);
   const port = await freePort();
@@ -373,7 +407,7 @@ const runElectron = async (tmp, ud, book, runIndex) => {
   const origin = `http://127.0.0.1:${port}`;
   const m = {};
   const t0 = Date.now();
-  const el = spawn(electronBinary(), [repo, `--remote-debugging-port=${cdpPort}`], {
+  const el = spawn(electronBinary(), [repo, `--remote-debugging-port=${cdpPort}`, ...APP_ARGS], {
     cwd: repo,
     env: { ...process.env, ...probeEnv(probeDir), MARGO_PORT: String(port), MARGO_USER_DATA: ud.dir },
     stdio: ["ignore", "ignore", fs.openSync(path.join(ud.dir, `electron-${runIndex}.log`), "w")],
@@ -416,6 +450,15 @@ const runElectron = async (tmp, ud, book, runIndex) => {
     await sleep(1500);
     const mainPid = el.pid;
     const serverPid = tree(mainPid).find((p) => kindOf(p, mainPid) === "server")?.pid;
+    // Library page footprint. Read at once, then click, so the book click happens at the same time as before this change (book metrics stay comparable with old CSV rows).
+    {
+      const lp = tree(mainPid);
+      const lfp = footprintByPid(lp.map((p) => p.pid));
+      m.footprint_library_total = lfp ? Object.values(lfp).reduce((s, v) => s + v, 0) : null;
+      const rl = lp.filter((p) => kindOf(p, mainPid) === "renderer" && lfp?.[p.pid] != null);
+      m.renderer_library_fp = rl.length ? rl.reduce((s, p) => s + lfp[p.pid], 0) : null; // null when the renderer has no footprint value
+      await shot(cdp, `run${runIndex}-library.png`);
+    }
     resetLag([mainPid, serverPid].filter(Boolean));
     const link = await cdp.eval(`(() => { const a = document.querySelector('a[href="/book/${book.id}"]') || document.querySelector('a[href^="/book/"]'); const r = a.getBoundingClientRect(); return { x: r.x + r.width / 2, y: r.y + r.height / 2, href: a.getAttribute('href') }; })()`);
     const openedAtMark = await cdp.eval(`performance.now()`);
@@ -465,15 +508,23 @@ const runElectron = async (tmp, ud, book, runIndex) => {
     const idle = readProbes(probeDir);
     m.main_idle_p99 = idle.main?.[0]?.lag.p99 ?? null;
     m.server_idle_p99 = idle.server?.[0]?.lag.p99 ?? null;
+    const heap = await cdp.send("Runtime.getHeapUsage").catch(() => null);
+    m.js_heap_used = heap ? heap.usedSize / 1048576 : null;
+    m.js_heap_total = heap ? heap.totalSize / 1048576 : null;
     const procs = tree(mainPid);
     const by = {};
     for (const p of procs) by[kindOf(p, mainPid)] = (by[kindOf(p, mainPid)] ?? 0) + p.rssKB / 1024;
     m.rss = by;
     m.rss_total = procs.reduce((s, p) => s + p.rssKB, 0) / 1024;
-    m.footprint_total = footprintMB(procs.map((p) => p.pid));
+    const fp = footprintByPid(procs.map((p) => p.pid));
+    m.footprint_total = fp ? Object.values(fp).reduce((s, v) => s + v, 0) : null;
+    m.footprint = {};
+    if (fp) for (const p of procs) if (fp[p.pid] != null) m.footprint[kindOf(p, mainPid)] = (m.footprint[kindOf(p, mainPid)] ?? 0) + fp[p.pid]; // a kind with no footprint value stays absent
     m.app_metrics_ws = (idle.main?.[0]?.appMetrics ?? []).reduce((s, p) => s + p.workingSetKB, 0) / 1024;
     m.procs = procs.length;
-    if (process.env.PERF_DEBUG) log(procs.map((p) => `${kindOf(p, mainPid)} ${p.pid} ${p.cmd.slice(0, 110)}`).join("\n"));
+    // The screenshot comes after the memory read, because it raises the GPU footprint (measured).
+    await shot(cdp, `run${runIndex}-book.png`);
+    if (process.env.PERF_DEBUG) log(procs.map((p) => `${kindOf(p, mainPid)} ${p.pid} fp=${fp?.[p.pid]?.toFixed(1) ?? "?"}MB ${p.cmd.slice(0, 110)}`).join("\n"));
   } finally {
     cdp?.close();
     const pids = tree(el.pid).map((p) => p.pid);
@@ -511,6 +562,11 @@ const phaseElectron = async (tmp) => {
   add("renderer.frames_over_16_7_pct", med("frames_slow_pct"), "%", note());
   add("renderer.cls", med("cls"), "score", note());
   for (const kind of ["main", "renderer", "gpu", "utility", "server", "claude_cli"]) add(`mem.${kind}_rss_mb`, median(runs.map((r) => r.rss[kind]).filter((v) => typeof v === "number")), "MB", note(kind === "server" ? "Next server" : kind === "claude_cli" ? "glance worker: a claude CLI the server starts when a book opens (warmGlance)" : ""));
+  for (const kind of ["main", "renderer", "gpu", "utility", "server", "claude_cli", "other"]) add(`mem.${kind}_footprint_mb`, median(runs.map((r) => r.footprint?.[kind]).filter((v) => typeof v === "number")), "MB", note(""));
+  add("mem.renderer_library_footprint_mb", med("renderer_library_fp"), "MB", note("renderer footprint on the library page, read right before the book opens"));
+  add("mem.total_library_footprint_mb", med("footprint_library_total"), "MB", note("all processes, same point"));
+  add("renderer.js_heap_used_mb", med("js_heap_used"), "MB", note("renderer V8 heap in use, book open, idle 10 s (CDP Runtime.getHeapUsage)"));
+  add("renderer.js_heap_total_mb", med("js_heap_total"), "MB", note("renderer V8 heap reserved, same point"));
   add("mem.total_rss_mb", med("rss_total"), "MB", note(`${med("procs")} processes, book open, idle 10 s. ps RSS counts shared pages in each process, so it is high`));
   add("mem.total_footprint_mb", med("footprint_total"), "MB", note("macOS physical footprint, the number Activity Monitor shows"));
   add("mem.app_metrics_working_set_mb", med("app_metrics_ws"), "MB", note("app.getAppMetrics() workingSetSize sum, Electron processes only, no server"));
@@ -564,5 +620,6 @@ const printTable = () => {
     fs.rmSync(tmp, { recursive: true, force: true });
   }
   printTable();
-  if (args["no-csv"] !== "true") writeCsv();
+  if (SHOT_DIR) log("results.csv skipped: screenshots change memory (GPU footprint)");
+  else if (args["no-csv"] !== "true") writeCsv();
 })();

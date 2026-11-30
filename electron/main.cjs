@@ -10,6 +10,8 @@ const fs = require("node:fs");
 const http = require("node:http");
 const os = require("node:os");
 const path = require("node:path");
+const SERVER_FLAGS = require("./server-flags.cjs");
+const { classifyLeftover, livenessFromKillError, parsePidFile } = require("./server-match.cjs");
 
 // MARGO_PORT exists so the start path can be tested while a dev server holds 3210.
 const PORT = Number(process.env.MARGO_PORT) || 3210;
@@ -29,6 +31,13 @@ const oldUserData = path.join(app.getPath("appData"), "rigg learn");
 if (!process.env.MARGO_USER_DATA && !fs.existsSync(margoUserData) && fs.existsSync(oldUserData)) fs.renameSync(oldUserData, margoUserData);
 app.setPath("userData", process.env.MARGO_USER_DATA || margoUserData);
 const userData = app.getPath("userData");
+
+/* Chromium switches must be set before the app is ready.
+ * This switch makes Chromium use smaller caches. The renderer footprint fell from about 208 to about
+ * 177 MB with an EPUB book open, and from about 300 to about 261 MB with a PDF book open
+ * (measured, 2 runs each). Scroll frame p95 and INP did not change. Book-page screenshots differed
+ * in at most 10 pixels. Set MARGO_NO_LOW_END=1 to turn it off (A/B tests, or a quick fix if a feature breaks). */
+if (process.env.MARGO_NO_LOW_END !== "1") app.commandLine.appendSwitch("enable-low-end-device-mode");
 const dataDir = path.join(userData, "data");
 const logPath = path.join(userData, "server.log");
 const pidPath = path.join(userData, "server.pid");
@@ -220,7 +229,7 @@ const startServer = (serverDir, shellPath) => {
   }
   const log = fs.openSync(logPath, "w");
   const serverJs = path.join(serverDir, "server.js");
-  server = spawn(process.execPath, [serverJs], {
+  server = spawn(process.execPath, [...SERVER_FLAGS, serverJs], {
     cwd: serverDir,
     env,
     stdio: ["ignore", log, log],
@@ -291,30 +300,42 @@ const waitForServer = async () => {
  * Returns true once the port is free.
  */
 const stopLeftoverServer = async () => {
-  let pid;
-  let recorded = null;
+  let content;
   try {
-    const text = fs.readFileSync(pidPath, "utf8").trim();
-    const space = text.indexOf(" ");
-    pid = Number(space === -1 ? text : text.slice(0, space));
-    if (space !== -1) recorded = text.slice(space + 1).trim() || null;
+    content = fs.readFileSync(pidPath, "utf8");
   } catch {
     return false;
   }
+  const { pid } = parsePidFile(content);
   if (!Number.isInteger(pid) || pid <= 1) return false;
-  // A pid can be reused by another program. Stop it only when its command is our own binary running our own server.js, by full path.
-  // The pid file holds "pid path". An old file holds the pid only, so the path of the bundled server is used then.
-  const serverJs = recorded || (findServerDir() ? path.join(findServerDir(), "server.js") : null);
-  const command = await new Promise((resolve) => execFile("ps", ["-p", String(pid), "-o", "command="], (error, out) => resolve(error ? "" : out)));
-  // The server is started as `<this app's binary> <server.js>` with no other argument. So the command must be that
-  // pair exactly. A command that only contains the path, such as an editor that opens the file, is not our server.
-  const line = command.trim();
-  const suffix = serverJs ? ` ${serverJs}` : null;
-  const binary = suffix && line.endsWith(suffix) ? line.slice(0, -suffix.length) : null;
-  if (!binary || path.basename(binary) !== path.basename(process.execPath)) {
-    fs.rmSync(pidPath, { force: true });
-    return false;
+  // A pid can be reused by another program. Stop it only when it is our server: see isLeftoverServer.
+  // A running Next server renames itself to "next-server (v...)", so its argv is not visible in ps (measured).
+  // So we also check its working directory, which is the folder of server.js.
+  // An old pid file holds the pid only, so the path of the bundled server is used then.
+  const serverDir = findServerDir();
+  const fallback = serverDir ? path.join(serverDir, "server.js") : null;
+  const run = (cmd, args) =>
+    new Promise((resolve) => execFile(cmd, args, { timeout: 3000 }, (error, out) => resolve({ ok: !error, out: error ? "" : out })));
+  let errorCode = null;
+  try {
+    process.kill(pid, 0);
+  } catch (error) {
+    errorCode = error.code ?? "unknown";
   }
+  const liveness = livenessFromKillError(errorCode);
+  // ps and lsof are only needed when the process is alive.
+  const skip = liveness === "dead" || liveness === "not-ours";
+  const ps = skip ? { ok: false, out: "" } : await run("/bin/ps", ["-p", String(pid), "-o", "command="]);
+  const lsof = skip ? { ok: false, out: "" } : await run("/usr/sbin/lsof", ["-a", "-p", String(pid), "-d", "cwd", "-Fn"]);
+  const verdict = classifyLeftover(content, liveness, ps, lsof, SERVER_FLAGS, process.execPath, fallback);
+  try {
+    fs.appendFileSync(logPath, `Leftover server check: pid ${pid} is ${verdict}.\n`);
+  } catch {
+    // The log is only a note. Go on without it.
+  }
+  // Delete the file only when the process is gone or is not ours. If the lookup failed, the server may still run: keep the file.
+  if (verdict === "gone" || verdict === "not-ours") fs.rmSync(pidPath, { force: true });
+  if (verdict !== "ours") return false;
   try {
     process.kill(pid, "SIGTERM");
   } catch {
