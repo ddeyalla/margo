@@ -37,7 +37,7 @@ Use `--root <dir>` to measure another checkout, for example a clean worktree. Th
 | `mem.total_library_footprint_mb` | The `footprint` of all processes at the same point. | | |
 | `renderer.js_heap_used_mb` | Renderer V8 heap in use, with a book open and 10 s idle (CDP `Runtime.getHeapUsage`). | | |
 | `renderer.js_heap_total_mb` | Renderer V8 heap reserved, at the same point. | | |
-| `mem.<kind>_rss_mb` | The same, for main, renderer, gpu, utility, server, and the glance `claude` worker. | | |
+| `mem.<kind>_rss_mb` | The same, for main, renderer, gpu, utility, server, and the `claude_cli` worker. | | |
 | `lag.main_*_p99_ms`, `lag.server_*_p99_ms` | Event loop delay p99 (5 ms resolution, so the floor is about 5.5 ms). | 10 | 50 |
 | `<route>.ttfb_p50_ms`, `_p95_ms`, `.first_ms` | Time to first byte on a keep-alive connection. `first_ms` is the first request. | 50 (API), 200 (page) | 200, 600 |
 | `bundle.<route>.first_load_gz_kb` | Gzip size of the JS in the route's first load. Notes list the heavy libraries in it. | 170 | 350 |

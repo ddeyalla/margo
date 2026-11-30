@@ -101,4 +101,45 @@ const isLeftoverServer = (pidFileContent, psCommand, cwd, serverFlags, execPath,
   return line.startsWith(TITLE_PREFIX) || isOurServerCommand(line, execPath, serverFlags, serverJs);
 };
 
-module.exports = { isOurServerCommand, isLeftoverServer, parsePidFile, parseLsofCwd, realPath };
+/**
+ * Maps the result of `process.kill(pid, 0)` to a liveness word.
+ * Our server runs as our own user, so EPERM means the pid belongs to another user: not ours.
+ * @param {string | null | undefined} errorCode the error code from `process.kill(pid, 0)`, or none when it did not throw
+ * @returns {"alive" | "dead" | "not-ours" | "unknown"}
+ */
+const livenessFromKillError = (errorCode) => {
+  if (!errorCode) return "alive";
+  if (errorCode === "ESRCH") return "dead";
+  if (errorCode === "EPERM") return "not-ours";
+  return "unknown";
+};
+
+/**
+ * Decides what to do with the pid file. Only a confirmed answer allows a delete of the file or a kill.
+ * "gone": the process does not exist. The file is stale.
+ * "not-ours": the lookup worked and the process is not our server (for example a reused pid).
+ * "ours": the lookup worked and the process is our server.
+ * "unknown": the process may run, but ps or lsof failed or timed out. Keep the file and do not kill.
+ * @param {string} pidFileContent the text of the pid file
+ * @param {"alive" | "dead" | "not-ours" | "unknown"} liveness from livenessFromKillError: alive, ESRCH (dead), EPERM (not-ours), or any other error (unknown)
+ * @param {{ ok: boolean, out: string }} ps the result of `ps -o command=`; ok is false on error or timeout
+ * @param {{ ok: boolean, out: string }} lsof the result of `lsof -d cwd -Fn`; ok is false on error or timeout
+ * @param {string[]} serverFlags the flags the current version puts before server.js
+ * @param {string} execPath this app's binary
+ * @param {string | null} fallbackServerJs the bundled server.js, used when the pid file has no path
+ * @param {(p: string) => string} resolvePath resolves symlinks in a path; replaced in tests
+ * @returns {"ours" | "not-ours" | "gone" | "unknown"}
+ */
+const classifyLeftover = (pidFileContent, liveness, ps, lsof, serverFlags, execPath, fallbackServerJs = null, resolvePath = realPath) => {
+  const { pid } = parsePidFile(pidFileContent);
+  if (!Number.isInteger(pid) || pid <= 1) return "not-ours";
+  if (liveness === "dead") return "gone";
+  if (liveness === "not-ours") return "not-ours";
+  if (liveness === "unknown" || !ps.ok || !lsof.ok) return "unknown";
+  const cwd = parseLsofCwd(lsof.out);
+  // A live process always has a cwd, so none means lsof gave no usable answer.
+  if (!cwd || !String(ps.out).trim()) return "unknown";
+  return isLeftoverServer(pidFileContent, ps.out, cwd, serverFlags, execPath, fallbackServerJs, resolvePath) ? "ours" : "not-ours";
+};
+
+module.exports = { isOurServerCommand, isLeftoverServer, classifyLeftover, livenessFromKillError, parsePidFile, parseLsofCwd, realPath };

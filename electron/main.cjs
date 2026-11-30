@@ -11,7 +11,7 @@ const http = require("node:http");
 const os = require("node:os");
 const path = require("node:path");
 const SERVER_FLAGS = require("./server-flags.cjs");
-const { isLeftoverServer, parsePidFile, parseLsofCwd } = require("./server-match.cjs");
+const { classifyLeftover, livenessFromKillError, parsePidFile } = require("./server-match.cjs");
 
 // MARGO_PORT exists so the start path can be tested while a dev server holds 3210.
 const PORT = Number(process.env.MARGO_PORT) || 3210;
@@ -315,14 +315,27 @@ const stopLeftoverServer = async () => {
   const serverDir = findServerDir();
   const fallback = serverDir ? path.join(serverDir, "server.js") : null;
   const run = (cmd, args) =>
-    new Promise((resolve) => execFile(cmd, args, { timeout: 3000 }, (error, out) => resolve(error ? "" : out)));
-  const command = await run("/bin/ps", ["-p", String(pid), "-o", "command="]);
-  const cwdOut = await run("/usr/sbin/lsof", ["-a", "-p", String(pid), "-d", "cwd", "-Fn"]);
-  const cwd = parseLsofCwd(cwdOut);
-  if (!isLeftoverServer(content, command, cwd, SERVER_FLAGS, process.execPath, fallback)) {
-    fs.rmSync(pidPath, { force: true });
-    return false;
+    new Promise((resolve) => execFile(cmd, args, { timeout: 3000 }, (error, out) => resolve({ ok: !error, out: error ? "" : out })));
+  let errorCode = null;
+  try {
+    process.kill(pid, 0);
+  } catch (error) {
+    errorCode = error.code ?? "unknown";
   }
+  const liveness = livenessFromKillError(errorCode);
+  // ps and lsof are only needed when the process is alive.
+  const skip = liveness === "dead" || liveness === "not-ours";
+  const ps = skip ? { ok: false, out: "" } : await run("/bin/ps", ["-p", String(pid), "-o", "command="]);
+  const lsof = skip ? { ok: false, out: "" } : await run("/usr/sbin/lsof", ["-a", "-p", String(pid), "-d", "cwd", "-Fn"]);
+  const verdict = classifyLeftover(content, liveness, ps, lsof, SERVER_FLAGS, process.execPath, fallback);
+  try {
+    fs.appendFileSync(logPath, `Leftover server check: pid ${pid} is ${verdict}.\n`);
+  } catch {
+    // The log is only a note. Go on without it.
+  }
+  // Delete the file only when the process is gone or is not ours. If the lookup failed, the server may still run: keep the file.
+  if (verdict === "gone" || verdict === "not-ours") fs.rmSync(pidPath, { force: true });
+  if (verdict !== "ours") return false;
   try {
     process.kill(pid, "SIGTERM");
   } catch {

@@ -29,6 +29,20 @@ for (let i = 0; i < rawArgs.length; i++) {
   const v = eq < 0 ? undefined : a.slice(eq + 1);
   args[k] = v ?? (rawArgs[i + 1] && !rawArgs[i + 1].startsWith("--") && k === "root" ? rawArgs[++i] : "true");
 }
+// These options need a value. A missing or empty value stops the run before any measurement.
+for (const k of ["screenshot", "app-args", "root", "book", "data", "only", "runs", "n"]) {
+  if (k in args && (args[k] === "true" || args[k] === "")) {
+    console.error(`[perf] Option --${k} needs a value. Use --${k}=<value>.`);
+    process.exit(2);
+  }
+}
+// --runs and --n must be positive whole numbers.
+for (const k of ["runs", "n"]) {
+  if (k in args && !/^[1-9]\d*$/.test(args[k])) {
+    console.error(`[perf] Option --${k} must be a positive whole number. Got "${args[k]}".`);
+    process.exit(2);
+  }
+}
 // --root <dir>: the checkout to measure (default: this one). Its build output and node_modules are used.
 const repo = path.resolve(args.root && args.root !== "true" ? args.root : harness);
 const require = createRequire(path.join(repo, "package.json"));

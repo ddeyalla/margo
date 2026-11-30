@@ -4,10 +4,20 @@ import path from "node:path";
 import { createRequire } from "node:module";
 import { describe, expect, it } from "vitest";
 
-const { isOurServerCommand, isLeftoverServer, parseLsofCwd } = createRequire(import.meta.url)("../electron/server-match.cjs") as {
+const { isOurServerCommand, isLeftoverServer, classifyLeftover, livenessFromKillError, parseLsofCwd } = createRequire(import.meta.url)("../electron/server-match.cjs") as {
   isOurServerCommand: (line: string, execPath: string, flags: string[], serverJs: string | null) => boolean;
   isLeftoverServer: (pidFile: string, ps: string, cwd: string | null, flags: string[], execPath: string, fallback?: string | null) => boolean;
   parseLsofCwd: (output: string) => string | null;
+  livenessFromKillError: (code?: string | null) => "alive" | "dead" | "not-ours" | "unknown";
+  classifyLeftover: (
+    pidFile: string,
+    liveness: "alive" | "dead" | "not-ours" | "unknown",
+    ps: { ok: boolean; out: string },
+    lsof: { ok: boolean; out: string },
+    flags: string[],
+    execPath: string,
+    fallback?: string | null,
+  ) => "ours" | "not-ours" | "gone" | "unknown";
 };
 
 const BIN = "/Applications/Margo.app/Contents/MacOS/Margo";
@@ -98,5 +108,55 @@ describe("parseLsofCwd", () => {
   it("returns null when there is no path", () => {
     expect(parseLsofCwd("")).toBeNull();
     expect(parseLsofCwd("p123\nfcwd\n")).toBeNull();
+  });
+});
+
+describe("classifyLeftover", () => {
+  const DIR = "/Users/x/Library/Margo/server";
+  const pidFile = `123 ${JS}`;
+  const TITLE = "next-server (v16.4.6)";
+  const okPs = { ok: true, out: `${TITLE}\n` };
+  const okLsof = (cwd: string) => ({ ok: true, out: `p123\nfcwd\nn${cwd}\n` });
+  const fail = { ok: false, out: "" };
+  it("says ours when the lookup works and matches", () => {
+    expect(classifyLeftover(pidFile, "alive", okPs, okLsof(DIR), FLAGS, BIN)).toBe("ours");
+  });
+  it("says not-ours when the lookup works and the cwd differs", () => {
+    expect(classifyLeftover(pidFile, "alive", okPs, okLsof("/Users/x/other"), FLAGS, BIN)).toBe("not-ours");
+  });
+  it("says not-ours when the lookup works and the command differs", () => {
+    const ps = { ok: true, out: `/usr/bin/vim /x/Margo ${JS}` };
+    expect(classifyLeftover(pidFile, "alive", ps, okLsof(DIR), FLAGS, BIN)).toBe("not-ours");
+  });
+  it("says gone when the process does not exist", () => {
+    expect(classifyLeftover(pidFile, "dead", fail, fail, FLAGS, BIN)).toBe("gone");
+  });
+  it("says unknown when ps fails, so the pid file stays", () => {
+    expect(classifyLeftover(pidFile, "alive", fail, okLsof(DIR), FLAGS, BIN)).toBe("unknown");
+  });
+  it("says unknown when lsof fails or times out", () => {
+    expect(classifyLeftover(pidFile, "alive", okPs, fail, FLAGS, BIN)).toBe("unknown");
+  });
+  it("says unknown when lsof gives no cwd", () => {
+    expect(classifyLeftover(pidFile, "alive", okPs, { ok: true, out: "" }, FLAGS, BIN)).toBe("unknown");
+  });
+  it("says unknown when the liveness check is unclear", () => {
+    expect(classifyLeftover(pidFile, "unknown", okPs, okLsof(DIR), FLAGS, BIN)).toBe("unknown");
+  });
+  it("says not-ours when the pid belongs to another user", () => {
+    expect(classifyLeftover(pidFile, "not-ours", fail, fail, FLAGS, BIN)).toBe("not-ours");
+  });
+  it("says not-ours for a bad pid", () => {
+    expect(classifyLeftover("abc", "alive", okPs, okLsof(DIR), FLAGS, BIN)).toBe("not-ours");
+  });
+});
+
+describe("livenessFromKillError", () => {
+  it("maps each error code", () => {
+    expect(livenessFromKillError(null)).toBe("alive");
+    expect(livenessFromKillError(undefined)).toBe("alive");
+    expect(livenessFromKillError("ESRCH")).toBe("dead");
+    expect(livenessFromKillError("EPERM")).toBe("not-ours");
+    expect(livenessFromKillError("EINVAL")).toBe("unknown");
   });
 });
