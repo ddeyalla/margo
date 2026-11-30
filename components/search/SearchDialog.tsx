@@ -1,13 +1,13 @@
 "use client";
 
-import { useEffect, useId, useMemo, useRef, useState, type ReactNode } from "react";
+import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import clsx from "clsx";
 import { BookOpen, FileText, Highlighter, Layers, Search, StickyNote } from "lucide-react";
 import { Kbd, Spinner } from "@/components/ui";
 import { ModalDialog } from "@/components/ui/dialog";
 import type { SearchBook, SearchHit, SearchKind, SearchResults } from "@/lib/shared/search";
 import type { BookId } from "@/lib/shared/types";
-import { SEARCH_SHORTCUT } from "./shortcut";
+import { SEARCH_SHORTCUT, type TypedAhead } from "./shortcut";
 
 export { SEARCH_SHORTCUT };
 
@@ -56,10 +56,14 @@ const indexingLine = ({ ready, total, failed }: SearchResults["indexing"]) => {
  * One box over the whole library: every book's text, and every highlight, note and card. Results come
  * grouped by book, then chapter. Arrow keys move through them, Enter jumps to the place and closes the box.
  */
-export function SearchDialog({ currentBookId, onClose, onPick }: { currentBookId?: BookId; onClose(): void; onPick(book: SearchBook, hit: SearchHit): void }) {
+export function SearchDialog({ currentBookId, typed, onClose, onPick }: { currentBookId?: BookId; typed?: TypedAhead; onClose(): void; onPick(book: SearchBook, hit: SearchHit): void }) {
   const listId = useId();
   const inputRef = useRef<HTMLInputElement>(null);
-  const [query, setQuery] = useState("");
+  /* The plain box that showed while this code loaded may hold text already. The caret goes back where it was. */
+  const [query, setQuery] = useState(typed?.value ?? "");
+  useLayoutEffect(() => {
+    if (typed) inputRef.current?.setSelectionRange(typed.caret, typed.caret);
+  }, [typed]);
   /* The results with the query they answer, so a slow answer is shown for what it is. */
   const [answer, setAnswer] = useState<{ query: string; results: SearchResults } | null>(null);
   const results = answer?.results ?? null;

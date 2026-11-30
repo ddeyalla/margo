@@ -3,8 +3,9 @@
 import { memo, useImperativeHandle, useLayoutEffect, useRef, type ComponentProps, type Ref } from "react";
 import type { HighlightMenu as HighlightMenuView } from "@/components/annotations/HighlightMenu";
 import type { SelectionToolbar as SelectionToolbarView, SelectionToolbarHandle } from "@/components/reader/SelectionToolbar";
+import type { TocDrawer as TocDrawerView } from "./TocDrawer";
 import type { SelectionRect } from "@/components/reader/types";
-import { createLoader, useLoader, whenIdle } from "@/components/ui/lazyLoad";
+import { createLoader, preloadWhenIdle, useLoader } from "@/components/ui/lazyLoad";
 import { lazyView } from "@/components/ui/lazyView";
 
 /* The parts of the book page that are not on screen at first paint. Each is its own chunk. `prefetchUi` loads them
@@ -27,7 +28,18 @@ export const QuizNotice = lazyView(loadQuizNotice);
 export const OpeningNotice = lazyView(loadOpeningNotice);
 export const GlanceCard = lazyView(loadGlance);
 /** Memo, as the drawer is: the page re-renders often and the drawer reads the reading place from its own store. */
-export const TocDrawer = memo(lazyView(loadToc));
+export const TocDrawer = memo(function TocDrawer(props: ComponentProps<typeof TocDrawerView>) {
+  /* It loads as the page mounts, so a column restored open starts at once. Until it arrives, the column shows its heading and keeps its width. */
+  const { value: Loaded } = useLoader(loadToc);
+  if (Loaded) return <Loaded {...props} />;
+  return props.docked && props.open ? (
+    <nav aria-label="Chapters" aria-busy className="flex h-full w-[var(--toc-width)] flex-col pr-2">
+      <div className="flex h-11 shrink-0 items-center pl-3">
+        <h2 className="text-section text-paper">Chapters</h2>
+      </div>
+    </nav>
+  ) : null;
+});
 
 type ToolbarProps = Omit<ComponentProps<typeof SelectionToolbarView>, "ref"> & { ref: Ref<SelectionToolbarHandle> };
 
@@ -60,9 +72,10 @@ export function SelectionToolbar({ ref, ...props }: ToolbarProps) {
 /** Starts loading the toolbar, such as when the pointer reaches the reader. */
 export const prefetchToolbar = () => loadToolbar.preload();
 
+/** Starts loading the glance card, such as when glance mode turns on. */
+export const prefetchGlance = () => loadGlance.preload();
+
 /** Loads each of these when the browser is idle. */
 export function prefetchUi(): () => void {
-  return whenIdle(() => {
-    for (const loader of [loadToolbar, loadHighlightMenu, loadReadAloud, loadBoardPane, loadQuizNotice, loadOpeningNotice, loadGlance, loadToc]) loader.preload();
-  });
+  return preloadWhenIdle(loadToolbar, loadHighlightMenu, loadReadAloud, loadBoardPane, loadQuizNotice, loadOpeningNotice, loadGlance, loadToc);
 }

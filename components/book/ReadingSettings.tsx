@@ -12,7 +12,7 @@ const loadPopover = createLoader(() => import("./ReadingPopover").then((m) => m.
 
 function PlainButton(props: ReadingSettingsProps & ShellProps) {
   return (
-    <button type="button" aria-label="Reading settings" title="Reading settings" className={SETTINGS_TRIGGER_CLASS} {...shellHandlers(props)}>
+    <button type="button" aria-label="Reading settings" title="Reading settings" aria-haspopup="dialog" aria-expanded={false} className={SETTINGS_TRIGGER_CLASS} {...shellHandlers(props)}>
       Aa
     </button>
   );

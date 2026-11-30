@@ -1,6 +1,7 @@
 "use client";
 
-import { useEffect, useImperativeHandle, useState, type ComponentProps } from "react";
+import { useImperativeHandle, useState, type ComponentProps } from "react";
+import { createLoader, useLoader } from "@/components/ui/lazyLoad";
 import { createLazyHandle, type MarkdownEditorHandle } from "./lazyHandle";
 
 /* CodeMirror is most of the notes page. It loads as one separate chunk, and the page starts that load on mount
@@ -8,36 +9,21 @@ import { createLazyHandle, type MarkdownEditorHandle } from "./lazyHandle";
    The shell takes no input: nothing can be typed before the editor has the note's text.
    `next/dynamic` is not used: a failed load would throw to the error boundary and replace the page. */
 
-type Editor = typeof import("./MarkdownEditor").MarkdownEditor;
-type Widgets = typeof import("./widgets");
-type Props = ComponentProps<Editor>;
-
-let widgets: Widgets | null = null;
-let editor: Editor | null = null;
-let pending: Promise<Editor> | null = null;
+type Props = ComponentProps<typeof import("./MarkdownEditor").MarkdownEditor>;
 
 /** One load for the whole page. A failed load is forgotten, so the next call tries again. */
-const loadEditor = (): Promise<Editor> => {
-  pending ??= Promise.all([import("./MarkdownEditor"), import("./widgets")])
-    .then(([module, loaded]) => {
-      widgets = loaded;
-      /* The cache may hold highlights from another page, such as the book page. Start the editor with none. */
-      loaded.clearEmbedCache();
-      editor = module.MarkdownEditor;
-      return editor;
-    })
-    .catch((error: unknown) => {
-      pending = null;
-      throw error;
-    });
-  return pending;
-};
+const loader = createLoader(async () => {
+  const [module, widgets] = await Promise.all([import("./MarkdownEditor"), import("./widgets")]);
+  /* The cache may hold highlights from another page, such as the book page. Start the editor with none. */
+  widgets.clearEmbedCache();
+  return { Editor: module.MarkdownEditor, widgets };
+});
 
 /** Starts the load. Safe to call many times. */
-export const prefetchEditor = () => void loadEditor().catch(() => undefined);
+export const prefetchEditor = () => loader.preload();
 
 /** Forgets the embedded highlights that were read. Nothing to forget while the editor has not loaded. */
-export const clearEmbedCache = () => widgets?.clearEmbedCache();
+export const clearEmbedCache = () => loader.state().value?.widgets.clearEmbedCache();
 
 export type { MarkdownEditorHandle };
 
@@ -86,35 +72,10 @@ function EditorShell({ text, label, compact, placeholder, failed, onRetry }: { t
 export function LazyMarkdownEditor({ handle, ...props }: Props) {
   const [lazy] = useState(() => createLazyHandle(props.initialText));
   useImperativeHandle(handle, () => lazy.handle, [lazy]);
-  const [loaded, setLoaded] = useState<Editor | null>(editor);
-  const [failed, setFailed] = useState(false);
-  const [attempt, setAttempt] = useState(0);
-  useEffect(() => {
-    let live = true;
-    loadEditor().then(
-      (found) => live && setLoaded(() => found),
-      () => live && setFailed(true),
-    );
-    return () => {
-      live = false;
-    };
-  }, [attempt]);
-
-  if (loaded) {
-    const Loaded = loaded;
+  const { value, failed } = useLoader(loader);
+  if (value) {
+    const Loaded = value.Editor;
     return <Loaded {...props} handle={lazy.attach} />;
   }
-  return (
-    <EditorShell
-      text={props.initialText}
-      label={props.label}
-      compact={props.compact ?? false}
-      placeholder={props.placeholder}
-      failed={failed}
-      onRetry={() => {
-        setFailed(false);
-        setAttempt((n) => n + 1);
-      }}
-    />
-  );
+  return <EditorShell text={props.initialText} label={props.label} compact={props.compact ?? false} placeholder={props.placeholder} failed={failed} onRetry={prefetchEditor} />;
 }

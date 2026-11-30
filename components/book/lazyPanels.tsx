@@ -1,8 +1,11 @@
 "use client";
 
-import { createContext, use, type ComponentType } from "react";
-import { BookModal } from "@/components/ui/dialog";
-import { createLoader, useLoader, whenIdle, type Loader } from "@/components/ui/lazyLoad";
+import { createContext, use, useState, type ComponentProps, type ComponentType } from "react";
+import { Search } from "lucide-react";
+import type { SearchDialog as SearchDialogView } from "@/components/search/SearchDialog";
+import type { TypedAhead } from "@/components/search/shortcut";
+import { BookModal, ModalDialog } from "@/components/ui/dialog";
+import { createLoader, preloadWhenIdle, useLoader, type Loader } from "@/components/ui/lazyLoad";
 import { lazyView } from "@/components/ui/lazyView";
 import type { PanelTab } from "@/lib/shared/types";
 
@@ -66,7 +69,38 @@ export const ReviewSheet = lazySheet(loadReview, (props) => props.onClose);
 export const QuizSheet = lazySheet(loadQuiz, (props) => props.onClose);
 export const GoDeeperSheet = lazySheet(loadDeeper, (props) => props.study.close);
 export const FocusRecap = lazySheet(loadRecap, (props) => props.onSkip);
-export const SearchDialog = lazySheet(loadSearch, (props) => props.onClose);
+
+/** The plain search box. It takes the keys typed before the dialog loads, and the dialog starts from them. */
+function SearchShell({ onType, onClose }: { onType(typed: TypedAhead): void; onClose(): void }) {
+  return (
+    <ModalDialog
+      aria-label="Search the library"
+      onClose={onClose}
+      className="mx-auto mt-[12vh] mb-auto flex max-h-[70vh] w-[min(640px,calc(100vw-32px))] flex-col overflow-hidden rounded-xl bg-panel-raised p-0 text-paper shadow-dialog outline-none backdrop:bg-scrim"
+    >
+      <div className="flex shrink-0 items-center gap-2.5 border-b border-line px-4">
+        <Search aria-hidden className="size-4 shrink-0 text-dim" />
+        <input
+          data-autofocus
+          aria-label="Search the library"
+          onChange={(event) => onType({ value: event.target.value, caret: event.target.selectionStart ?? event.target.value.length })}
+          placeholder="Search every book, highlight, note and card"
+          className="h-12 min-w-0 flex-1 bg-transparent text-callout text-paper outline-none placeholder:text-dim"
+        />
+      </div>
+    </ModalDialog>
+  );
+}
+
+/** The library search. A plain box shows while its code loads, and keeps what the reader types. */
+export function SearchDialog(props: Omit<ComponentProps<typeof SearchDialogView>, "typed">) {
+  const { value: Loaded } = useLoader(loadSearch);
+  const [typed, setTyped] = useState<TypedAhead | undefined>();
+  return Loaded ? <Loaded {...props} typed={typed} /> : <SearchShell onType={setTyped} onClose={props.onClose} />;
+}
+
+/** Starts loading the search, such as when ⌘ or Ctrl goes down. */
+export const prefetchSearch = () => loadSearch.preload();
 
 const tabLoaders: Partial<Record<PanelTab, Loader<unknown>>> = { chat: loadChat, notes: loadNotes, highlights: loadHighlights, cards: loadCards };
 
@@ -80,8 +114,6 @@ export function prefetchTab(tab: PanelTab) {
  * points at their button or opens them, so the page does not hold code the reader may never use.
  */
 export function prefetchPanels(activeTab: PanelTab): () => void {
-  return whenIdle(() => {
-    prefetchTab(activeTab);
-    for (const loader of [loadReview, loadQuiz, loadDeeper, loadSearch, loadRecap]) loader.preload();
-  });
+  const tab = tabLoaders[activeTab];
+  return preloadWhenIdle(...(tab ? [tab] : []), loadReview, loadQuiz, loadDeeper, loadSearch, loadRecap);
 }

@@ -1,8 +1,8 @@
 "use client";
 
-import { memo, useState, useSyncExternalStore } from "react";
+import { memo, useState } from "react";
 import { markdownBoxClass } from "./boxClass";
-import { createLoadStore, type LoadState } from "./loadStore";
+import { createLoader, useLoader } from "@/components/ui/lazyLoad";
 
 /* The Markdown renderer pulls in the whole remark stack. This wrapper keeps it out of a page's first load.
    While the code loads, new text shows as plain text in the same box. When the code arrives, the box stays and
@@ -11,12 +11,12 @@ import { createLoadStore, type LoadState } from "./loadStore";
 
 type Renderer = typeof import("./Markdown");
 
-const store = createLoadStore<Renderer>(() => import("./Markdown"));
-const serverState: LoadState<Renderer> = { value: null, failed: false };
-const useRendererState = () => useSyncExternalStore(store.subscribe, store.getState, () => serverState);
+const loader = createLoader<Renderer>(() => import("./Markdown"));
+/* No load starts on mount: the page calls `preloadMarkdown` early, and plain text shows until then. */
+const useRendererState = () => useLoader(loader, false);
 
 /** Starts loading the renderer. It is safe to call many times. A failed load is tried again at the next call. */
-export const preloadMarkdown = () => store.load();
+export const preloadMarkdown = () => loader.preload();
 
 /** Whether the renderer is loaded. Use it to react when the text changes height. */
 export const useMarkdownLoaded = () => useRendererState().value !== null;

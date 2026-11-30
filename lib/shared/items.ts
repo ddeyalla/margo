@@ -2,7 +2,8 @@ import { sameAnchor } from "./annotations";
 import { anchorItem } from "./ledger";
 import type { ChapterQuiz, QuizQuestion } from "./quiz";
 import { askable } from "./sitting";
-import { newSchedule, replaySchedule } from "./schedule";
+import { newSchedule } from "./queue";
+import { replaySchedule } from "./schedule";
 import type { AnswerType, BookState, CardSet, Cue, Schedule } from "./types";
 import { compareIso } from "./time";
 

@@ -102,8 +102,9 @@ export function useTutor(bookId: BookId, initialThreads: Thread[], initialActive
     const answer = thread.messages.at(-1);
     if (!answer) return;
     /* The diagram code is only needed when an answer has diagrams, so it loads here and not with the page. A failed load leaves the answer as it is. */
-    const content = await import("./mermaid").then((m) => m.repairDiagrams(bookId, thread.id, answer)).catch(() => null);
-    if (content === null) return;
+    const mermaid = await import("./mermaid").catch(() => null);
+    const content = await mermaid?.repairDiagrams(bookId, thread.id, answer);
+    if (content == null) return;
     setThreads((current) =>
       current.map((t) =>
         t.id === thread.id

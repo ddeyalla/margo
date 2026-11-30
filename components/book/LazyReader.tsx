@@ -18,12 +18,13 @@ const LOAD_FAILED = (error: unknown): OpenFailure => ({
   detail: error instanceof Error && error.message ? error.message : null,
 });
 
-function lazyReader<P extends ReaderProps>(loader: Loader<ComponentType<P>>) {
+export function lazyReader<P extends ReaderProps>(loader: Loader<ComponentType<P>>) {
   return function LazyReader(props: P) {
     const { value: Loaded, failed, error } = useLoader(loader);
     const report = useEffectEvent((cause: unknown) => props.onError(LOAD_FAILED(cause)));
     useEffect(() => {
-      if (failed) report(error);
+      /* A new mount sees the last failure at first. Its own load resets it, so read the live state. */
+      if (failed && loader.state().failed) report(error);
     }, [failed, error]);
     /* The area is already sized by its parent, so a bare placeholder shifts nothing. */
     return Loaded ? <Loaded {...props} /> : <div aria-hidden className="h-full w-full" />;

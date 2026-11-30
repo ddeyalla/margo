@@ -13,7 +13,7 @@ const loadMenu = createLoader(() => import("./ProviderMenu").then((m) => m.Provi
 function PlainPill({ providers, current, models, ...shell }: ProviderPickerProps & ShellProps) {
   const label = pillLabel({ providers, current, models });
   return (
-    <button type="button" aria-label={`Tutor: ${label}`} className={TRIGGER_CLASS} {...shellHandlers(shell)}>
+    <button type="button" aria-label={`Tutor: ${label}`} aria-haspopup="menu" aria-expanded={false} className={TRIGGER_CLASS} {...shellHandlers(shell)}>
       <PillBody label={label} />
     </button>
   );

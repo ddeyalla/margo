@@ -1,5 +1,5 @@
-import { describe, expect, it, vi } from "vitest";
-import { createLoader } from "@/components/ui/lazyLoad";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { createLoader, preloadWhenIdle } from "@/components/ui/lazyLoad";
 
 describe("createLoader", () => {
   it("imports once and shares the promise", async () => {
@@ -44,5 +44,56 @@ describe("createLoader", () => {
     stop();
     expect(seen).toHaveLength(1);
     expect(loader.state()).not.toBe(before);
+  });
+});
+
+describe("createLoader after a failure", () => {
+  it("shows waiting, not the old failure, as soon as a new try starts", async () => {
+    let calls = 0;
+    let finish!: (value: string) => void;
+    const loader = createLoader(async () => {
+      if (++calls === 1) throw new Error("offline");
+      return new Promise<string>((resolve) => (finish = resolve));
+    });
+    await expect(loader.load()).rejects.toThrow("offline");
+    expect(loader.state().failed).toBe(true);
+    const retry = loader.load();
+    expect(loader.state().failed).toBe(false);
+    finish("module");
+    await expect(retry).resolves.toBe("module");
+  });
+});
+
+describe("createLoader subscribers", () => {
+  it("tells a subscriber when a good load follows a failed one", async () => {
+    const importer = vi.fn<() => Promise<string>>().mockRejectedValueOnce(new Error("offline")).mockResolvedValueOnce("code");
+    const loader = createLoader(importer);
+    const seen: Array<string | null> = [];
+    loader.subscribe(() => seen.push(loader.state().value));
+    await expect(loader.load()).rejects.toThrow("offline");
+    expect(loader.state()).toMatchObject({ value: null, failed: true });
+    await expect(loader.load()).resolves.toBe("code");
+    expect(loader.state()).toMatchObject({ value: "code", failed: false });
+    /* Failed, then waiting for the new try, then loaded. */
+    expect(seen).toEqual([null, null, "code"]);
+  });
+});
+
+describe("preloadWhenIdle", () => {
+  afterEach(() => vi.useRealTimers());
+
+  it("starts every loader asked for from one idle callback, and none after a cancel", () => {
+    vi.useFakeTimers();
+    const idle = vi.fn();
+    vi.stubGlobal("window", { setTimeout, clearTimeout, requestIdleCallback: (callback: () => void) => (idle(), setTimeout(callback, 0)), cancelIdleCallback: clearTimeout });
+    const [a, b, c] = [1, 2, 3].map((n) => ({ importer: vi.fn(async () => n) })).map((m) => ({ ...m, loader: createLoader(m.importer) }));
+    preloadWhenIdle(a.loader);
+    preloadWhenIdle(b.loader, a.loader);
+    const cancel = preloadWhenIdle(c.loader);
+    cancel();
+    vi.advanceTimersByTime(10);
+    expect(idle).toHaveBeenCalledTimes(1);
+    expect([a, b, c].map((m) => m.importer.mock.calls.length)).toEqual([1, 1, 0]);
+    vi.unstubAllGlobals();
   });
 });

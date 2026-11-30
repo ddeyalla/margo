@@ -37,6 +37,8 @@ export function createLoader<T>(importer: () => Promise<T>): Loader<T> {
   };
   const load = () => {
     if (current.value !== null) return Promise.resolve(current.value);
+    /* A new try after a failure starts from waiting. A view that mounts now must not see the old failure. */
+    if (!flight && current.failed) set(WAITING);
     flight ??= importer().then(
       (value) => {
         set({ value, failed: false, error: null });
@@ -84,4 +86,37 @@ export function whenIdle(callback: () => void, timeout = 2000): () => void {
   }
   const handle = window.setTimeout(callback, 1000);
   return () => window.clearTimeout(handle);
+}
+
+/* One idle callback serves every loader that asks for it, so the page does not hold a callback for each part.
+   A loader asked for twice stays on the list until both have cancelled. */
+const idleLoaders = new Map<Loader<unknown>, number>();
+let cancelIdle: (() => void) | null = null;
+
+/**
+ * Starts these loaders when the browser is idle. All the loaders asked for before then share one idle callback.
+ * Returns the cancel function: it takes these loaders off the list.
+ */
+export function preloadWhenIdle(...loaders: Loader<unknown>[]): () => void {
+  for (const loader of loaders) idleLoaders.set(loader, (idleLoaders.get(loader) ?? 0) + 1);
+  cancelIdle ??= whenIdle(() => {
+    cancelIdle = null;
+    const batch = [...idleLoaders.keys()];
+    idleLoaders.clear();
+    for (const loader of batch) loader.preload();
+  });
+  let cancelled = false;
+  return () => {
+    if (cancelled) return;
+    cancelled = true;
+    for (const loader of loaders) {
+      const count = (idleLoaders.get(loader) ?? 0) - 1;
+      if (count > 0) idleLoaders.set(loader, count);
+      else idleLoaders.delete(loader);
+    }
+    if (idleLoaders.size === 0) {
+      cancelIdle?.();
+      cancelIdle = null;
+    }
+  };
 }

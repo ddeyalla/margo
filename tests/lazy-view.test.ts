@@ -9,14 +9,18 @@ import { deferTrigger, lazyView, shellHandlers, type ShellProps } from "@/compon
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
 let container: HTMLDivElement | null = null;
+let root: ReturnType<typeof createRoot> | null = null;
 const mount = async (element: ReturnType<typeof h>) => {
   container = document.createElement("div");
   document.body.append(container);
-  const root = createRoot(container);
-  await act(async () => root.render(element));
+  root = createRoot(container);
+  await act(async () => root!.render(element));
   return { root, container };
 };
 afterEach(() => {
+  /* Unmounting takes the loaders off the shared idle list. */
+  act(() => root?.unmount());
+  root = null;
   container?.remove();
   container = null;
   vi.useRealTimers();
@@ -52,6 +56,43 @@ describe("deferTrigger", () => {
     const Trigger = deferTrigger(createLoader(() => gate.promise), Shell);
     const { container } = await mount(h(Trigger, { label: "Aa" }));
     await act(async () => container.querySelector<HTMLElement>("#trigger")!.click());
+    await act(async () => gate.resolve(Full));
+    expect(container.querySelector("#trigger")?.getAttribute("data-open")).toBe("true");
+  });
+
+  it("opens when the code arrives inside a press, before the click", async () => {
+    const gate = deferred<typeof Full>();
+    const Trigger = deferTrigger(createLoader(() => gate.promise), Shell);
+    const { container } = await mount(h(Trigger, { label: "Aa" }));
+    await act(async () =>
+      void container.querySelector<HTMLElement>("#trigger")!.dispatchEvent(new MouseEvent("pointerdown", { bubbles: true, button: 0 })),
+    );
+    await act(async () => gate.resolve(Full));
+    expect(container.querySelector("#trigger")?.getAttribute("data-open")).toBe("true");
+  });
+
+  it("ignores a press with another button, and a press on the real trigger", async () => {
+    const gate = deferred<typeof Full>();
+    const Trigger = deferTrigger(createLoader(() => gate.promise), Shell);
+    const { container } = await mount(h(Trigger, { label: "Aa" }));
+    await act(async () =>
+      void container.querySelector<HTMLElement>("#trigger")!.dispatchEvent(new MouseEvent("pointerdown", { bubbles: true, button: 2 })),
+    );
+    await act(async () => gate.resolve(Full));
+    expect(container.querySelector("#trigger")?.getAttribute("data-open")).toBe("false");
+    await act(async () =>
+      void container.querySelector<HTMLElement>("#trigger")!.dispatchEvent(new MouseEvent("pointerdown", { bubbles: true, button: 0 })),
+    );
+    expect(container.querySelector("#trigger")?.getAttribute("data-open")).toBe("false");
+  });
+
+  it("counts a press and its click once", async () => {
+    const gate = deferred<typeof Full>();
+    const Trigger = deferTrigger(createLoader(() => gate.promise), Shell);
+    const { container } = await mount(h(Trigger, { label: "Aa" }));
+    const trigger = container.querySelector<HTMLElement>("#trigger")!;
+    await act(async () => void trigger.dispatchEvent(new MouseEvent("pointerdown", { bubbles: true, button: 0 })));
+    await act(async () => trigger.click());
     await act(async () => gate.resolve(Full));
     expect(container.querySelector("#trigger")?.getAttribute("data-open")).toBe("true");
   });

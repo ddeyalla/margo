@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { createLoader, whenIdle } from "@/components/ui/lazyLoad";
+import { createLoader, preloadWhenIdle } from "@/components/ui/lazyLoad";
 import { changeCardsWith } from "@/lib/shared/cardChange";
 import type { CardChange } from "@/lib/shared/cards";
 import { patchSettings } from "@/lib/client/api";
@@ -56,7 +56,7 @@ export function useCards(bookId: BookId, initial: CardSet[], initialLoad: DailyL
   /* Changes sent but not yet answered. The server's answer only replaces what's shown once none are left, so a later change never flickers back. */
   const pending = useRef(0);
 
-  useEffect(() => whenIdle(() => loadSchedule.preload()), []);
+  useEffect(() => preloadWhenIdle(loadSchedule), []);
 
   useEffect(() => {
     if (!notice || notice.kind === "error") return;
@@ -104,14 +104,19 @@ export function useCards(bookId: BookId, initial: CardSet[], initialLoad: DailyL
   const change = useCallback(
     (next: CardChange) => {
       const now = new Date();
-      /* An edit shows at once. A rating shows as soon as the FSRS code is in; the save waits for that, so the server's answer is never overwritten by it. */
-      const shown =
-        next.op === "review"
-          ? loadSchedule
-              .load()
-              .then(({ applyReview }) => setSets((current) => changeCardsWith(current, next, now, applyReview)))
-              .catch(() => {})
-          : (setSets((current) => changeCardsWith(current, next, now, (set) => set)), Promise.resolve());
+      /* An edit shows at once. A rating shows at once too when the FSRS code is in. If not, it shows when the code
+         arrives; the save waits for that, so the server's answer is never overwritten by it. */
+      let shown: Promise<void> = Promise.resolve();
+      if (next.op !== "review") setSets((current) => changeCardsWith(current, next, now, (set) => set));
+      else {
+        const loaded = loadSchedule.state().value;
+        if (loaded) setSets((current) => changeCardsWith(current, next, now, loaded.applyReview));
+        else
+          shown = loadSchedule.load().then(
+            ({ applyReview }) => setSets((current) => changeCardsWith(current, next, now, applyReview)),
+            () => setNotice({ kind: "error", text: "The card scheduler did not load. The rating is still saved." }),
+          );
+      }
       pending.current++;
       queue.current = queue.current.then(async () => {
         await shown;

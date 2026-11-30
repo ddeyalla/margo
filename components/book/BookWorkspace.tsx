@@ -38,7 +38,7 @@ import { FocusClock } from "./FocusSession";
 import type { GlanceAsk } from "./GlanceCard";
 import { OpenFailed, PageTurn, SpotlightExit } from "./ReaderChrome";
 import { ReadingFooter } from "./ReadingFooter";
-import { BoardPane, GlanceCard, HighlightMenu, OpeningNotice, prefetchToolbar, prefetchUi, QuizNotice, ReadAloudBar, SelectionToolbar, TocDrawer } from "./lazyUi";
+import { BoardPane, GlanceCard, HighlightMenu, OpeningNotice, prefetchGlance, prefetchToolbar, prefetchUi, QuizNotice, ReadAloudBar, SelectionToolbar, TocDrawer } from "./lazyUi";
 import { FocusRecap, GoDeeperSheet, prefetchPanels, QuizSheet, ReviewSheet, SheetWaiting } from "./lazyPanels";
 import { SidePanel } from "./SidePanel";
 import { TOC_WIDTH, useTocDocked } from "./tocLayout";
@@ -186,6 +186,10 @@ export function BookWorkspace({
     if (book.format !== "epub") return;
     void fetch(`/api/books/${book.id}/glance`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ warm: true }) }).catch(() => {});
   }, [book.id, book.format]);
+  /* The glance card's code loads as glance mode turns on, so the first glance does not wait for it. */
+  useEffect(() => {
+    if (glanceMode) prefetchGlance();
+  }, [glanceMode]);
   const toggleReadAloud = useCallback(() => {
     if (book.format !== "epub" || error) return;
     dismissNotice();
@@ -654,7 +658,7 @@ export function BookWorkspace({
                   <SheetWaiting onClose={closeReview} />
                 )
               ) : null}
-              {!reviewing && !quizChapter && !study.shown && !spotlight && !noticeExit.shown && (quizzes.finished || quizzes.retest || quizzes.gate) ? (
+              {!reviewing && !quizChapter && !study.shown && !spotlight && !noticeExit.shown ? (
                 <QuizNotice
                   quizzes={quizzes}
                   onTake={(chapter, retest) => {

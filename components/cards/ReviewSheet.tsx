@@ -1,12 +1,13 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Button } from "@/components/ui";
 import { BookModal } from "@/components/ui/dialog";
 import { ratedRight, signalOf, type Signal } from "@/lib/shared/confidence";
 import { intervalLabel, nextLearningAt, reviewQueue } from "@/lib/shared/queue";
 import type { Anchor, BookId, CardSet, ProviderId, Rating, Stance } from "@/lib/shared/types";
 import { ItemCard } from "./ItemCard";
+import { createRateGuard } from "./rateGuard";
 import { SignalSummary } from "./Stance";
 import type { CardsApi } from "./useCards";
 
@@ -20,6 +21,9 @@ export function ReviewSheet({ bookId, cards, provider, onClose, onJump }: { book
   const [done, setDone] = useState(0);
   /* What each rating this session meant, for the summary at the end. */
   const [seen, setSeen] = useState<{ question: string; signal: Signal | null }[]>([]);
+  /* A rating can show a moment late, so a second key press on the same card must not count twice. */
+  const guard = useRef(createRateGuard());
+  useEffect(() => guard.current.reset(), [cards.sets]);
   const queue = reviewQueue(cards.sets, now, cards.load);
   const head = queue[0];
   const comeBack = head ? null : nextLearningAt(cards.sets, now);
@@ -41,6 +45,7 @@ export function ReviewSheet({ bookId, cards, provider, onClose, onJump }: { book
   }, [comeBack]);
 
   const rate = (set: CardSet, cueId: string, rating: Rating, stance: Stance, aided: boolean) => {
+    if (!guard.current.claim(set.id, set.schedule.reps)) return;
     cards.change({ op: "review", setId: set.id, cueId, rating, reps: set.schedule.reps, ...(aided ? { aided } : {}), ...stance });
     const question = set.cues.find((cue) => cue.id === cueId)?.question ?? "";
     setSeen((list) => [...list, { question, signal: signalOf(ratedRight(rating), stance.confidence) }]);

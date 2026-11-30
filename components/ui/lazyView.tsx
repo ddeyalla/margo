@@ -1,7 +1,7 @@
 "use client";
 
-import { useEffect, useLayoutEffect, useRef, useState, type ComponentType, type ReactNode } from "react";
-import { useLoader, whenIdle, type Loader } from "./lazyLoad";
+import { useEffect, useLayoutEffect, useRef, useState, type ComponentType, type PointerEvent, type ReactNode } from "react";
+import { preloadWhenIdle, useLoader, type Loader } from "./lazyLoad";
 
 /* Two ways to put code off the first load without a `next/dynamic` error boundary: a view that shows when its code
    arrives, and a trigger that is plain markup until the popup behind it has loaded. A failed load shows the
@@ -33,7 +33,12 @@ export interface ShellProps {
 export const shellHandlers = ({ intent, open }: ShellProps) => ({
   onPointerEnter: intent,
   onFocus: intent,
-  onPointerDown: intent,
+  /* A press with the main button counts as the request at once. The code can arrive inside the press, and then the
+     click would land on nothing. A touch may be the start of a scroll, so it waits for its click. */
+  onPointerDown: (event: PointerEvent) => {
+    intent();
+    if (event.button === 0 && event.pointerType !== "touch") open();
+  },
   onClick: open,
 });
 
@@ -51,6 +56,7 @@ export function deferTrigger<P extends object>(
     const [asked, setAsked] = useState(false);
     const host = useRef<HTMLSpanElement>(null);
     const focused = useRef(false);
+    const forget = useRef(0);
     useEffect(() => {
       const stop = loader.subscribe(() => {
         /* Runs before React swaps the markup. */
@@ -58,10 +64,8 @@ export function deferTrigger<P extends object>(
       });
       return stop;
     }, []);
-    useEffect(() => {
-      const cancel = whenIdle(() => loader.preload());
-      return cancel;
-    }, []);
+    useEffect(() => () => window.clearTimeout(forget.current), []);
+    useEffect(() => preloadWhenIdle(loader), []);
     useLayoutEffect(() => {
       if (!Full || !focused.current) return;
       focused.current = false;
@@ -78,8 +82,9 @@ export function deferTrigger<P extends object>(
             intent={() => loader.preload()}
             open={() => {
               setAsked(true);
-              /* A click that waits too long is forgotten, so the popup never opens by surprise. */
-              window.setTimeout(() => setAsked(false), ASK_MS);
+              /* A click that waits too long is forgotten, so the popup never opens by surprise. A press and its click count once. */
+              window.clearTimeout(forget.current);
+              forget.current = window.setTimeout(() => setAsked(false), ASK_MS);
               loader.preload();
             }}
           />
