@@ -1,9 +1,12 @@
-import { boardRecall, type Board } from "./boards";
+import { ACTIVITY_KINDS, MAX_REPORT_SECONDS, type ActivityKind } from "./activityKinds";
+import type { Board } from "./boards";
+import { boardRecall } from "./boardRecall";
 import { recordSignal, signalOf, type Signal } from "./confidence";
 import { courseSteps, type Course } from "./courses";
 import { isPassed, type ChapterQuiz } from "./quiz";
 import { questionKey } from "./items";
-import { recallAt, replaySchedule, studyDay } from "./schedule";
+import { recallAt, replaySchedule } from "./schedule";
+import { studyDay } from "./queue";
 import type { BookId, CardSet } from "./types";
 
 /**
@@ -113,8 +116,7 @@ export const masteryLine = (mastery: Mastery): string => {
 
 /* Learning time. */
 
-export const ACTIVITY_KINDS = ["reading", "review", "quiz"] as const;
-export type ActivityKind = (typeof ACTIVITY_KINDS)[number];
+export { ACTIVITY_KINDS, MAX_REPORT_SECONDS, type ActivityKind };
 
 export const isActivityKind = (value: unknown): value is ActivityKind => ACTIVITY_KINDS.includes(value as ActivityKind);
 
@@ -128,8 +130,6 @@ export interface ActivityFile {
 
 export const emptyActivity = (): ActivityFile => ({ days: {} });
 
-/** The most one report may add. The page reports every 30 seconds or so; anything more is a bug or a replay. */
-export const MAX_REPORT_SECONDS = 120;
 /** The most a book may gather on one day, all kinds together. */
 export const MAX_DAY_SECONDS = 16 * 60 * 60;
 

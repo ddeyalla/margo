@@ -1,20 +1,26 @@
 "use client";
 
-import dynamic from "next/dynamic";
 import { createContext, use, type ComponentType } from "react";
 import { BookModal } from "@/components/ui/dialog";
+import { createLoader, useLoader, whenIdle, type Loader } from "@/components/ui/lazyLoad";
+import { lazyView } from "@/components/ui/lazyView";
 import type { PanelTab } from "@/lib/shared/types";
 
 /* The panel tabs and the sheets are large: Markdown with its remark stack, the CodeMirror editor, the cards. They
    load as separate chunks, so the book opens first. `prefetchPanels` loads the open tab and the sheets when the browser is idle, so the
    first open of these is still instant. They run in the browser only: the server renders the placeholder. */
 
-const loadChat = () => import("@/components/chat/ChatTab").then((m) => m.ChatTab);
-const loadNotes = () => import("@/components/annotations/NotesTab").then((m) => m.NotesTab);
-const loadCards = () => import("@/components/cards/CardsTab").then((m) => m.CardsTab);
-const loadReview = () => import("@/components/cards/ReviewSheet").then((m) => m.ReviewSheet);
-const loadQuiz = () => import("@/components/quiz/QuizSheet").then((m) => m.QuizSheet);
-const loadDeeper = () => import("@/components/study/GoDeeperSheet").then((m) => m.GoDeeperSheet);
+/* A load that fails never throws to an error boundary: a tab shows its empty place and a sheet keeps its closable
+   shell. The next use tries the load again. */
+const loadChat = createLoader(() => import("@/components/chat/ChatTab").then((m) => m.ChatTab));
+const loadNotes = createLoader(() => import("@/components/annotations/NotesTab").then((m) => m.NotesTab));
+const loadHighlights = createLoader(() => import("@/components/annotations/HighlightsTab").then((m) => m.HighlightsTab));
+const loadCards = createLoader(() => import("@/components/cards/CardsTab").then((m) => m.CardsTab));
+const loadReview = createLoader(() => import("@/components/cards/ReviewSheet").then((m) => m.ReviewSheet));
+const loadQuiz = createLoader(() => import("@/components/quiz/QuizSheet").then((m) => m.QuizSheet));
+const loadDeeper = createLoader(() => import("@/components/study/GoDeeperSheet").then((m) => m.GoDeeperSheet));
+const loadRecap = createLoader(() => import("./FocusRecap").then((m) => m.FocusRecap));
+const loadSearch = createLoader(() => import("@/components/search/SearchDialog").then((m) => m.SearchDialog));
 
 /** Holds the place of a tab while its code loads. It fills the same flex space as the tab, so nothing shifts. */
 function TabPlaceholder() {
@@ -43,46 +49,39 @@ export function SheetWaiting({ onClose }: { onClose(): void }) {
   );
 }
 
-/** A lazy sheet. The shell that shows while it loads gets the sheet's own close and `shown`. */
-function lazySheet<P extends object>(load: () => Promise<ComponentType<P>>, closeOf: (props: P) => () => void): ComponentType<P & { shown?: boolean }> {
-  const Loaded = dynamic(load as () => Promise<ComponentType<object>>, { ssr: false, loading: SheetShell });
+/** A lazy sheet. The shell that shows while it loads, or when the load fails, gets the sheet's own close and `shown`. */
+function lazySheet<P extends object>(loader: Loader<ComponentType<P>>, closeOf: (props: P) => () => void): ComponentType<P & { shown?: boolean }> {
   return function LazySheet(props: P & { shown?: boolean }) {
+    const { value: Loaded } = useLoader(loader);
     const value = { onClose: closeOf(props), shown: props.shown ?? true };
-    return (
-      <ShellContext value={value}>
-        <Loaded {...props} />
-      </ShellContext>
-    );
+    return <ShellContext value={value}>{Loaded ? <Loaded {...props} /> : <SheetShell />}</ShellContext>;
   };
 }
 
-export const ChatTab = dynamic(loadChat, { ssr: false, loading: TabPlaceholder });
-export const NotesTab = dynamic(loadNotes, { ssr: false, loading: TabPlaceholder });
-export const CardsTab = dynamic(loadCards, { ssr: false, loading: TabPlaceholder });
+export const ChatTab = lazyView(loadChat, <TabPlaceholder />);
+export const NotesTab = lazyView(loadNotes, <TabPlaceholder />);
+export const HighlightsTab = lazyView(loadHighlights, <TabPlaceholder />);
+export const CardsTab = lazyView(loadCards, <TabPlaceholder />);
 export const ReviewSheet = lazySheet(loadReview, (props) => props.onClose);
 export const QuizSheet = lazySheet(loadQuiz, (props) => props.onClose);
 export const GoDeeperSheet = lazySheet(loadDeeper, (props) => props.study.close);
+export const FocusRecap = lazySheet(loadRecap, (props) => props.onSkip);
+export const SearchDialog = lazySheet(loadSearch, (props) => props.onClose);
 
-const tabLoaders: Partial<Record<PanelTab, () => Promise<unknown>>> = { chat: loadChat, notes: loadNotes, cards: loadCards };
+const tabLoaders: Partial<Record<PanelTab, Loader<unknown>>> = { chat: loadChat, notes: loadNotes, highlights: loadHighlights, cards: loadCards };
 
 /** Starts loading a tab's code, such as when the pointer or the focus reaches its button. A failed load is ignored: the tab loads when it opens. */
 export function prefetchTab(tab: PanelTab) {
-  void tabLoaders[tab]?.().catch(() => {});
+  tabLoaders[tab]?.preload();
 }
 
 /**
- * Loads the open tab and the three sheets, all at once, when the browser is idle. The other tabs load when the reader
+ * Loads the open tab, the three sheets and the search, all at once, when the browser is idle. The other tabs load when the reader
  * points at their button or opens them, so the page does not hold code the reader may never use.
  */
 export function prefetchPanels(activeTab: PanelTab): () => void {
-  const idle = typeof window.requestIdleCallback === "function";
-  const run = () => {
+  return whenIdle(() => {
     prefetchTab(activeTab);
-    for (const load of [loadReview, loadQuiz, loadDeeper]) void load().catch(() => {});
-  };
-  const handle = idle ? window.requestIdleCallback(run, { timeout: 2000 }) : window.setTimeout(run, 1000);
-  return () => {
-    if (idle) window.cancelIdleCallback(handle);
-    else window.clearTimeout(handle);
-  };
+    for (const loader of [loadReview, loadQuiz, loadDeeper, loadSearch, loadRecap]) loader.preload();
+  });
 }

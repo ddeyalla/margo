@@ -3,23 +3,18 @@
 import { useCallback, useEffect, useEffectEvent, useMemo, useRef, useState, type CSSProperties } from "react";
 import clsx from "clsx";
 import { Resizable, ResizableHandle, ResizablePanel } from "@ui-sdk/react/resizable";
-import { HighlightMenu } from "@/components/annotations/HighlightMenu";
-import { BoardPane } from "@/components/board/BoardPane";
-import { OpenAsBoard } from "@/components/board/WhiteboardSheet";
+import { OpenAsBoard } from "@/components/board/diagramBoards";
 import { answerChanges, BoardLinkContext, useCreateBoardLink } from "@/components/board/link";
 import { useBoards } from "@/components/board/useBoards";
 import type { NoteDraft } from "@/components/annotations/NotesTab";
 import { useAnnotations } from "@/components/annotations/useAnnotations";
 import { useCards } from "@/components/cards/useCards";
-import { QuizNotice } from "@/components/quiz/QuizNotice";
 import { useQuizzes } from "@/components/quiz/useQuizzes";
-import { addQuote, createQuoteDraft } from "@/components/chat/Quotes";
-import { dictationBusy } from "@/components/chat/useDictation";
+import { addQuote, createQuoteDraft } from "@/components/chat/quoteDraft";
+import { dictationBusy } from "@/components/chat/dictationState";
 import { useProviders } from "@/components/chat/useProviders";
 import { useTutor, type MessageDraft } from "@/components/chat/useTutor";
-import { EpubReader } from "@/components/reader/EpubReader";
-import { PdfReader } from "@/components/reader/PdfReader";
-import { SelectionToolbar, type SelectionToolbarHandle } from "@/components/reader/SelectionToolbar";
+import type { SelectionToolbarHandle } from "@/components/reader/SelectionToolbar";
 import { useBookSearch } from "@/components/search/useBookSearch";
 import { useStudy } from "@/components/study/useStudy";
 import type { OpenFailure } from "@/components/reader/errors";
@@ -36,16 +31,17 @@ import { isStudy } from "@/lib/shared/study";
 import { tidyTitle, type Anchor, type BookFormat, type BookId, type BookState, type CardSet, type Highlight, type PanelTab, type PassageThread, type QuotedPassage, type ReadingFont, type ReadingTheme, type SelectionContext, type Thread } from "@/lib/shared/types";
 import { BookHeader, READ_ALOUD_SHORTCUT, SPOTLIGHT_SHORTCUT, TOC_SHORTCUT } from "./BookHeader";
 import { ErrorBanner, Toast, useToast } from "./FloatingMessages";
-import { OpeningNotice, useNoticeExit } from "./OpeningNotice";
+import { LazyEpubReader, LazyPdfReader } from "./LazyReader";
+import { useNoticeExit } from "./noticeExit";
 import type { PlaceStore, ReadingSpot } from "./place";
-import { FocusClock, FocusRecap } from "./FocusSession";
-import { GlanceCard, type GlanceAsk } from "./GlanceCard";
-import { ReadAloudBar } from "./ReadAloudBar";
+import { FocusClock } from "./FocusSession";
+import type { GlanceAsk } from "./GlanceCard";
 import { OpenFailed, PageTurn, SpotlightExit } from "./ReaderChrome";
 import { ReadingFooter } from "./ReadingFooter";
-import { GoDeeperSheet, prefetchPanels, QuizSheet, ReviewSheet, SheetWaiting } from "./lazyPanels";
+import { BoardPane, GlanceCard, HighlightMenu, OpeningNotice, prefetchToolbar, prefetchUi, QuizNotice, ReadAloudBar, SelectionToolbar, TocDrawer } from "./lazyUi";
+import { FocusRecap, GoDeeperSheet, prefetchPanels, QuizSheet, ReviewSheet, SheetWaiting } from "./lazyPanels";
 import { SidePanel } from "./SidePanel";
-import { TOC_WIDTH, TocDrawer, useTocDocked } from "./TocDrawer";
+import { TOC_WIDTH, useTocDocked } from "./tocLayout";
 import { useActivity } from "./useActivity";
 import { useBookSettings, type BookSettings } from "./useBookSettings";
 import { useOpeningNotice } from "./useOpeningNotice";
@@ -391,6 +387,7 @@ export function BookWorkspace({
   /* Only the tab that is open, and the sheets: the other tabs load when the reader points at them. Once, at the start. */
   const startTab = useRef(tab);
   useEffect(() => prefetchPanels(startTab.current), []);
+  useEffect(() => prefetchUi(), []);
   useEffect(() => boardLink.cancel(openBoardId), [boardLink, openBoardId]);
   const placeBoardPane = useEffectEvent((shown: boolean) => (shown ? panel.showBoard() : panel.hideBoard()));
   /* Again once the layout attaches: one saved with a board open has none in it now. */
@@ -563,6 +560,7 @@ export function BookWorkspace({
             ) : null}
             <main
               ref={readerAreaRef}
+              onPointerEnter={prefetchToolbar}
               data-dark-pages={(book.format === "pdf" && pageTheme(pdfTheme) === "dark") || undefined}
               data-reading-theme={book.format === "epub" && epubTheme !== "auto" ? epubTheme : undefined}
               className={clsx("relative flex h-full min-w-0 flex-1 flex-col overflow-hidden bg-page", !bare && "rounded-xl shadow-canvas")}
@@ -574,7 +572,7 @@ export function BookWorkspace({
                 <>
                   <div className="relative min-h-0 flex-1">
                     {book.format === "epub" ? (
-                      <EpubReader
+                      <LazyEpubReader
                         {...readerProps}
                         theme={pageTheme(epubTheme)}
                         boldStarts={settings.boldStarts}
@@ -586,7 +584,7 @@ export function BookWorkspace({
                         glanceMode={glanceMode}
                       />
                     ) : (
-                      <PdfReader {...readerProps} />
+                      <LazyPdfReader {...readerProps} />
                     )}
                     {glance ? <GlanceCard key={`${glance.term}|${glance.sentence}`} bookId={book.id} ask={glance} /> : null}
                     {glanceMode && book.format === "epub" ? (
@@ -656,7 +654,7 @@ export function BookWorkspace({
                   <SheetWaiting onClose={closeReview} />
                 )
               ) : null}
-              {!reviewing && !quizChapter && !study.shown && !spotlight && !noticeExit.shown ? (
+              {!reviewing && !quizChapter && !study.shown && !spotlight && !noticeExit.shown && (quizzes.finished || quizzes.retest || quizzes.gate) ? (
                 <QuizNotice
                   quizzes={quizzes}
                   onTake={(chapter, retest) => {

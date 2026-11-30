@@ -5,7 +5,7 @@ import { useRouter } from "next/navigation";
 import type { ReaderHandle } from "@/components/reader/types";
 import type { Anchor, BookFormat, BookId } from "@/lib/shared/types";
 import { bookHref, takeArrival } from "./arrival";
-import { SearchDialog } from "./SearchDialog";
+import { SearchDialog } from "@/components/book/lazyPanels";
 
 /**
  * The library search on a book's page. A result in this book jumps there; one in another book opens that book

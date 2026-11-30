@@ -7,8 +7,9 @@ import { Kbd, Spinner } from "@/components/ui";
 import { ModalDialog } from "@/components/ui/dialog";
 import type { SearchBook, SearchHit, SearchKind, SearchResults } from "@/lib/shared/search";
 import type { BookId } from "@/lib/shared/types";
+import { SEARCH_SHORTCUT } from "./shortcut";
 
-export const SEARCH_SHORTCUT = "⌘K";
+export { SEARCH_SHORTCUT };
 
 /** How long typing must pause before a search goes out, and how often an unfinished index is asked about again. */
 const DEBOUNCE_MS = 120;

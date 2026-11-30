@@ -4,7 +4,7 @@ import { useEffect, useState } from "react";
 import { Button } from "@/components/ui";
 import { BookModal } from "@/components/ui/dialog";
 import { ratedRight, signalOf, type Signal } from "@/lib/shared/confidence";
-import { intervalLabel, nextLearningAt, reviewQueue } from "@/lib/shared/schedule";
+import { intervalLabel, nextLearningAt, reviewQueue } from "@/lib/shared/queue";
 import type { Anchor, BookId, CardSet, ProviderId, Rating, Stance } from "@/lib/shared/types";
 import { ItemCard } from "./ItemCard";
 import { SignalSummary } from "./Stance";

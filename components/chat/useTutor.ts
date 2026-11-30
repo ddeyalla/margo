@@ -10,8 +10,7 @@ import { isParked, parkedFirst } from "@/lib/shared/parked";
 import { offersYourTurn, splitYourTurn } from "@/lib/shared/study";
 import { offerYourTurn, passYourTurn } from "@/lib/client/your-turn";
 import { dropTextDraft, draftKey } from "./drafts";
-import { repairDiagrams } from "./mermaid";
-import { dropImageDraft } from "./useImageDraft";
+import { dropImageDraft } from "./imageDraftStore";
 import type { BoardMention } from "@/lib/shared/boards";
 import type { BookId, ImageAttachment, ProviderId, QuotedPassage, SelectionContext, Thread, TutorAction } from "@/lib/shared/types";
 
@@ -102,7 +101,8 @@ export function useTutor(bookId: BookId, initialThreads: Thread[], initialActive
   const fixDiagrams = async (thread: Thread) => {
     const answer = thread.messages.at(-1);
     if (!answer) return;
-    const content = await repairDiagrams(bookId, thread.id, answer);
+    /* The diagram code is only needed when an answer has diagrams, so it loads here and not with the page. A failed load leaves the answer as it is. */
+    const content = await import("./mermaid").then((m) => m.repairDiagrams(bookId, thread.id, answer)).catch(() => null);
     if (content === null) return;
     setThreads((current) =>
       current.map((t) =>

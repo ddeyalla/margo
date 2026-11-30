@@ -129,3 +129,12 @@ describe("scheduler", () => {
     expect(nextLearningAt([notYet, step], morning)?.toISOString()).toBe("2026-03-10T09:30:00.000Z");
   });
 });
+
+describe("queue module", () => {
+  it("has no FSRS import, so the book page loads without it", async () => {
+    const { readFileSync } = await import("node:fs");
+    const source = readFileSync("lib/shared/queue.ts", "utf8");
+    expect(source).not.toMatch(/ts-fsrs/);
+    expect(source).not.toMatch(/from "\.\/schedule"/);
+  });
+});

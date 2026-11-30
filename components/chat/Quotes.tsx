@@ -3,27 +3,12 @@
 import { createContext, useContext, useState, type ReactNode } from "react";
 import { CornerDownRight, Quote, X } from "lucide-react";
 import clsx from "clsx";
-import { createStore, type Store } from "@/components/ui/store";
 import { placeLabel } from "@/lib/shared/place";
-import { answerCitations, citationNote, MAX_QUOTES_PER_MESSAGE, sameAnchor } from "@/lib/shared/quotes";
+import { answerCitations, citationNote } from "@/lib/shared/quotes";
 import type { QuotedPassage } from "@/lib/shared/types";
+import type { QuoteDraft } from "./quoteDraft";
 
-/**
- * The passages quoted into the composer, waiting to go with the next message. One list for the chat, so a highlight
- * quoted from the book lands in whichever composer is showing.
- */
-export type QuoteDraft = Store<QuotedPassage[]>;
-
-export const createQuoteDraft = (): QuoteDraft => createStore<QuotedPassage[]>([]);
-
-/** Adds a passage to the draft once. Says why not when it's already there or the message is full. */
-export function addQuote(draft: QuoteDraft, quote: QuotedPassage): "added" | "already" | "full" {
-  const current = draft.get();
-  if (current.some((q) => sameAnchor(q.anchor, quote.anchor))) return "already";
-  if (current.length >= MAX_QUOTES_PER_MESSAGE) return "full";
-  draft.set([...current, quote]);
-  return "added";
-}
+export type { QuoteDraft };
 
 const chipClass = "flex min-w-0 max-w-full items-center gap-1.5 rounded-md bg-panel-hover py-1 pl-2 text-label ring-1 ring-inset ring-line";
 

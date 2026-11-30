@@ -6,7 +6,7 @@ import type { ReaderHandle } from "@/components/reader/types";
 import { useStableCallback } from "@/components/ui/store";
 import { anchorAt } from "@/lib/shared/place";
 import type { PanelTab, ProviderId, SelectionContext, TutorAction } from "@/lib/shared/types";
-import type { OpeningNotice } from "./OpeningNotice";
+import type { OpeningNotice } from "./noticeExit";
 import type { ToastMessage } from "./FloatingMessages";
 import type { PlaceStore } from "./place";
 

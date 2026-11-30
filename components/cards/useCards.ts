@@ -1,9 +1,14 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { changeCards, type CardChange } from "@/lib/shared/cards";
+import { createLoader, whenIdle } from "@/components/ui/lazyLoad";
+import { changeCardsWith } from "@/lib/shared/cardChange";
+import type { CardChange } from "@/lib/shared/cards";
 import { patchSettings } from "@/lib/client/api";
 import type { BookId, CardSet, DailyLoad, ProviderId, SelectionContext } from "@/lib/shared/types";
+
+/* The FSRS code rates a card. Only a rating needs it, so it loads on idle and not with the page. */
+const loadSchedule = createLoader(() => import("@/lib/shared/schedule"));
 
 /** A passage the tutor is writing cards for. */
 export interface CardJob {
@@ -51,6 +56,8 @@ export function useCards(bookId: BookId, initial: CardSet[], initialLoad: DailyL
   /* Changes sent but not yet answered. The server's answer only replaces what's shown once none are left, so a later change never flickers back. */
   const pending = useRef(0);
 
+  useEffect(() => whenIdle(() => loadSchedule.preload()), []);
+
   useEffect(() => {
     if (!notice || notice.kind === "error") return;
     const timer = setTimeout(() => setNotice(null), NOTICE_MS);
@@ -96,9 +103,18 @@ export function useCards(bookId: BookId, initial: CardSet[], initialLoad: DailyL
 
   const change = useCallback(
     (next: CardChange) => {
-      setSets((current) => changeCards(current, next, new Date()));
+      const now = new Date();
+      /* An edit shows at once. A rating shows as soon as the FSRS code is in; the save waits for that, so the server's answer is never overwritten by it. */
+      const shown =
+        next.op === "review"
+          ? loadSchedule
+              .load()
+              .then(({ applyReview }) => setSets((current) => changeCardsWith(current, next, now, applyReview)))
+              .catch(() => {})
+          : (setSets((current) => changeCardsWith(current, next, now, (set) => set)), Promise.resolve());
       pending.current++;
       queue.current = queue.current.then(async () => {
+        await shown;
         let answer: CardSet[] | null = null;
         try {
           const response = await fetch(`/api/books/${bookId}/cards`, {

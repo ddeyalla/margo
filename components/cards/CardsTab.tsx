@@ -7,7 +7,7 @@ import { ChapterSections } from "@/components/annotations/ChapterSections";
 import { UNTITLED_SECTION } from "@/lib/shared/annotations";
 import { placeLabel } from "@/lib/shared/place";
 import { typeOf } from "@/lib/shared/items";
-import { intervalLabel, isDue, reviewQueue } from "@/lib/shared/schedule";
+import { intervalLabel, isDue, reviewQueue } from "@/lib/shared/queue";
 import { useUnsentText } from "@/lib/client/unsent";
 import { MAX_DAILY_LOAD, type Anchor, type CardSet, type Cue, type DailyLoad } from "@/lib/shared/types";
 import { SIGNAL_LABELS, isMisleading, lastRecord, misconceptions, recordSignal } from "@/lib/shared/confidence";
