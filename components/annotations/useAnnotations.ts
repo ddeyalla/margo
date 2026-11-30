@@ -26,8 +26,10 @@ const passageOf = (selection: PassagePlace): Passage => ({
  * with every unsaved change replayed on top through the same reducer the
  * server runs, so a change appears at once and a failed save simply drops
  * out. Changes go to the server one at a time, in order.
+ * `attached` goes up when a reader mounts late, after the page's first effects. A ref alone does not run them again, so
+ * this does. What is drawn is kept, so a second run draws nothing twice.
  */
-export function useAnnotations(bookId: BookId, initial: Annotations, reader: RefObject<ReaderHandle | null>) {
+export function useAnnotations(bookId: BookId, initial: Annotations, reader: RefObject<ReaderHandle | null>, attached = 0) {
   const [saved, setSaved] = useState(initial);
   const [pending, setPending] = useState<Pending[]>([]);
   const [vault, setVault] = useState<VaultStatus | null>(null);
@@ -49,7 +51,7 @@ export function useAnnotations(bookId: BookId, initial: Annotations, reader: Ref
       if (!drawn.current.has(highlight.id)) handle.showHighlight(highlight, made.current.delete(highlight.id));
     }
     drawn.current = next;
-  }, [shown.highlights, reader]);
+  }, [shown.highlights, reader, attached]);
 
   const send = useCallback(
     (change: AnnotationChange): Promise<boolean> => {

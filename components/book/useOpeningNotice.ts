@@ -4,9 +4,9 @@ import { useCallback, useEffect, useRef, useState, type RefObject } from "react"
 import type { ReaderHandle } from "@/components/reader/types";
 import { consumeRefreshMark } from "@/lib/client/open";
 import { recentMarks, shouldShowResume } from "@/lib/shared/resume";
-import { reviewQueue } from "@/lib/shared/schedule";
+import { reviewQueue } from "@/lib/shared/queue";
 import type { BookState, DailyLoad, Highlight, Note } from "@/lib/shared/types";
-import type { OpeningNotice } from "./OpeningNotice";
+import type { OpeningNotice } from "./noticeExit";
 import type { PlaceStore } from "./place";
 
 /** How long the place must hold still before the greeting says where the reader left off. */

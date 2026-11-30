@@ -1,6 +1,8 @@
 import { describe, expect, it } from "vitest";
 import { parseCardReply } from "@/lib/server/cards/reply";
+import { changeCardsWith } from "@/lib/shared/cardChange";
 import { addCards, changeCards, type NewCards } from "@/lib/shared/cards";
+import { applyReview } from "@/lib/shared/schedule";
 import type { CardSet } from "@/lib/shared/types";
 
 const now = new Date("2026-03-10T09:00:00Z");
@@ -87,5 +89,18 @@ describe("storing cards", () => {
     const failed = changeCards([set], { op: "review", setId: set.id, cueId: a.id, rating: "again", reps: 0 }, now);
     expect(failed[0].learningCueId).toBe(a.id);
     expect(changeCards(failed, { op: "delete-cue", setId: set.id, cueId: a.id }, now)[0].learningCueId).toBeNull();
+  });
+
+  it("edits without the FSRS code and rates with the function it is given", () => {
+    const [set] = addCards([], passage(), now, newId).sets;
+    const cueId = set.cues[0].id;
+    const never = () => {
+      throw new Error("an edit must not rate");
+    };
+    const edited = changeCardsWith([set], { op: "edit-cue", setId: set.id, cueId, question: "Q2?", answer: "A2." }, now, never);
+    expect(edited[0].cues[0]).toMatchObject({ question: "Q2?" });
+    const review = { op: "review", setId: set.id, cueId, rating: "good", reps: 0 } as const;
+    expect(changeCardsWith([set], review, now, applyReview)).toEqual(changeCards([set], review, now));
+    expect(changeCardsWith([set], review, now, (s) => ({ ...s, introducedOn: "x" }))[0].introducedOn).toBe("x");
   });
 });

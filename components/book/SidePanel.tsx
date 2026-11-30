@@ -2,13 +2,12 @@
 
 import { memo, useState } from "react";
 import { Tabs, TabsList, TabsPanel, TabsTab } from "@ui-sdk/react/tabs";
-import { HighlightsTab } from "@/components/annotations/HighlightsTab";
 import type { NoteDraft } from "@/components/annotations/NotesTab";
 import type { AnnotationsApi } from "@/components/annotations/useAnnotations";
 import type { CardsApi } from "@/components/cards/useCards";
-import type { QuoteDraft } from "@/components/chat/Quotes";
+import type { QuoteDraft } from "@/components/chat/quoteDraft";
 import { usePill } from "@/components/ui/pill";
-import { CardsTab, ChatTab, NotesTab, prefetchTab } from "./lazyPanels";
+import { CardsTab, ChatTab, HighlightsTab, NotesTab, prefetchTab } from "./lazyPanels";
 import type { MessageDraft, Tutor } from "@/components/chat/useTutor";
 import type { Anchor, CardSet, Highlight, PanelTab, PassageThread, QuotedPassage } from "@/lib/shared/types";
 
@@ -133,6 +132,7 @@ export const SidePanel = memo(function SidePanel({
         ) : null}
       </TabsPanel>
       <TabsPanel value="highlights" className={panelClass}>
+        {visited.has("highlights") ? (
         <HighlightsTab
           highlights={annotations.highlights}
           notes={annotations.notes}
@@ -142,6 +142,7 @@ export const SidePanel = memo(function SidePanel({
           onOpenNote={onOpenNote}
           onQuote={onQuote}
         />
+        ) : null}
       </TabsPanel>
       <TabsPanel value="cards" className={panelClass}>
         {visited.has("cards") ? <CardsTab cards={cards} onReview={onReview} onJump={onJump} onRemake={onRemakeCards} /> : null}

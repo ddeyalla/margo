@@ -1,4 +1,4 @@
-import { studyDay } from "./schedule";
+import { studyDay } from "./queue";
 import type { ChapterQuiz } from "./quiz";
 import type { ActivityFile } from "./mastery";
 import type { CardSet } from "./types";

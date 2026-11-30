@@ -6,6 +6,9 @@ import clsx from "clsx";
 import { isTextEntry } from "@/lib/client/keys";
 import { IconButton } from ".";
 
+/** The element that has focus now, or null. Read it before a dialog's own field can take focus. */
+export const focusedElement = (): HTMLElement | null => (typeof document !== "undefined" && document.activeElement instanceof HTMLElement ? document.activeElement : null);
+
 /**
  * A modal `<dialog>` on the top layer from the moment it mounts. The browser traps focus in it and closes it
  * on Escape; a click on the backdrop closes it too, unless `lightDismiss` is off. Unmount it to take it away.
@@ -14,16 +17,19 @@ export function ModalDialog({
   onClose,
   lightDismiss = true,
   shown = true,
+  opener: givenOpener,
   ...props
 }: Omit<ComponentProps<"dialog">, "ref" | "open" | "onClose" | "onClick"> & {
   onClose(): void;
   lightDismiss?: boolean;
   /** Off keeps the dialog mounted, with its state, but takes it off the top layer. Only one modal is ever open. */
   shown?: boolean;
+  /** Where focus goes back to on close. Pass it when a field mounts before this dialog does. Without it, the focused element at the first render. */
+  opener?: HTMLElement | null;
 }) {
   const ref = useRef<HTMLDialogElement>(null);
   /* What had focus before the dialog mounted, read before a field inside it can take focus. */
-  const [opener] = useState(() => (typeof document !== "undefined" && document.activeElement instanceof HTMLElement ? document.activeElement : null));
+  const [opener] = useState(() => (givenOpener !== undefined ? givenOpener : focusedElement()));
 
   /* Set when a press began and ended on the backdrop. A drag that crosses between the backdrop and the dialog does not close it, in either direction. */
   const pressOnBackdrop = useRef(false);

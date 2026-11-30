@@ -1,5 +1,5 @@
 import { chapterSpan, MAX_QUESTIONS, passMark, type AttemptKind, type ChapterQuiz, type QuizAnswer, type QuizAttempt, type QuizQuestion, type QuizSkip } from "./quiz";
-import { studyDay } from "./schedule";
+import { studyDay } from "./queue";
 
 /* A sitting is one go at a test: the end-of-chapter test, which mixes in questions from earlier chapters, or the
    short retest of its misses a day later. Everything here is worked out from the saved quizzes; nothing is a model call. */

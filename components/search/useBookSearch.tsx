@@ -5,7 +5,7 @@ import { useRouter } from "next/navigation";
 import type { ReaderHandle } from "@/components/reader/types";
 import type { Anchor, BookFormat, BookId } from "@/lib/shared/types";
 import { bookHref, takeArrival } from "./arrival";
-import { SearchDialog } from "./SearchDialog";
+import { prefetchSearch, SearchDialog } from "@/components/book/lazyPanels";
 
 /**
  * The library search on a book's page. A result in this book jumps there; one in another book opens that book
@@ -20,6 +20,14 @@ export function useBookSearch(
   const router = useRouter();
   const [searching, setSearching] = useState(false);
   const open = useCallback(() => setSearching(true), []);
+  /* ⌘K is two keys. The code loads while the second one is on its way, so the box is the real one when the reader types. */
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Meta" || event.key === "Control") prefetchSearch();
+    };
+    window.addEventListener("keydown", onKeyDown, { passive: true });
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, []);
   const arrival = useRef<ReturnType<typeof takeArrival>>(null);
   /* The address loses the place once it is read, so a second run of this effect (Strict Mode) finds nothing and keeps it. */
   useEffect(() => {

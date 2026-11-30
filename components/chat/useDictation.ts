@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import { resample } from "@/lib/shared/dictation";
+import { beginDictation } from "./dictationState";
 
 const SAMPLE_RATE = 16_000;
 /** The server refuses more; stop a little short of it. */
@@ -17,9 +18,6 @@ interface ModelStatus {
   error: string | null;
 }
 
-let active = 0;
-/** True while any field is recording or transcribing, so a window refresh does not throw the words away. */
-export const dictationBusy = () => active > 0;
 
 /** The one field that is dictating. Starting in another field cancels it, so only one microphone is open and Escape means one thing. */
 let current: (() => void) | null = null;
@@ -107,10 +105,7 @@ export function useDictation(onText: (words: string) => void) {
   const busy = phase === "starting" || phase === "recording" || phase === "transcribing";
   useEffect(() => {
     if (!busy) return;
-    active++;
-    return () => {
-      active--;
-    };
+    return beginDictation();
   }, [busy]);
 
   const transcribe = async (samples: Float32Array, mine: number) => {

@@ -1,9 +1,14 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { changeCards, type CardChange } from "@/lib/shared/cards";
+import { createLoader, preloadWhenIdle } from "@/components/ui/lazyLoad";
+import { changeCardsWith } from "@/lib/shared/cardChange";
+import type { CardChange } from "@/lib/shared/cards";
 import { patchSettings } from "@/lib/client/api";
 import type { BookId, CardSet, DailyLoad, ProviderId, SelectionContext } from "@/lib/shared/types";
+
+/* The FSRS code rates a card. Only a rating needs it, so it loads on idle and not with the page. */
+const loadSchedule = createLoader(() => import("@/lib/shared/schedule"));
 
 /** A passage the tutor is writing cards for. */
 export interface CardJob {
@@ -51,6 +56,8 @@ export function useCards(bookId: BookId, initial: CardSet[], initialLoad: DailyL
   /* Changes sent but not yet answered. The server's answer only replaces what's shown once none are left, so a later change never flickers back. */
   const pending = useRef(0);
 
+  useEffect(() => preloadWhenIdle(loadSchedule), []);
+
   useEffect(() => {
     if (!notice || notice.kind === "error") return;
     const timer = setTimeout(() => setNotice(null), NOTICE_MS);
@@ -95,11 +102,33 @@ export function useCards(bookId: BookId, initial: CardSet[], initialLoad: DailyL
   );
 
   const change = useCallback(
-    (next: CardChange) => {
-      setSets((current) => changeCards(current, next, new Date()));
+    (next: CardChange): Promise<boolean> => {
+      const now = new Date();
+      /* An edit shows at once. A rating shows at once too when the FSRS code is in. If not, it shows when the code
+         arrives; the save waits for that, so the server's answer is never overwritten by it. */
+      let shown: Promise<void> = Promise.resolve();
+      /* The set as it was before the rating showed. A failed save puts it back, so a second try rates the same card at the same count. */
+      let before: CardSet | undefined;
+      const showRating = (rate: Parameters<typeof changeCardsWith>[3]) =>
+        setSets((current) => {
+          before ??= current.find((set) => set.id === (next as { setId: string }).setId);
+          return changeCardsWith(current, next, now, rate);
+        });
+      if (next.op !== "review") setSets((current) => changeCardsWith(current, next, now, (set) => set));
+      else {
+        const loaded = loadSchedule.state().value;
+        if (loaded) showRating(loaded.applyReview);
+        else
+          shown = loadSchedule.load().then(
+            ({ applyReview }) => showRating(applyReview),
+            () => setNotice({ kind: "error", text: "The card scheduler did not load. The rating is still saved." }),
+          );
+      }
       pending.current++;
-      queue.current = queue.current.then(async () => {
+      const saved = queue.current.then(async () => {
+        await shown;
         let answer: CardSet[] | null = null;
+        let ok = true;
         try {
           const response = await fetch(`/api/books/${bookId}/cards`, {
             method: METHOD[next.op],
@@ -107,13 +136,22 @@ export function useCards(bookId: BookId, initial: CardSet[], initialLoad: DailyL
             body: JSON.stringify(next),
           });
           answer = (await readSets(response)).cardSets;
+          /* The server drops a stale rating and still answers 200. A rating is saved only when the card is one count further. */
+          if (next.op === "review" && answer.find((set) => set.id === next.setId)?.schedule.reps !== next.reps + 1) throw new Error("The rating was not saved. The card had changed.");
         } catch (error) {
+          ok = false;
           setNotice({ kind: "error", text: error instanceof Error ? error.message : "Saving the change failed." });
           /* The change was shown at once; take the server's cards back so the list shows what was really saved. */
-          answer = await fetchSets(bookId);
+          answer ??= await fetchSets(bookId);
+          /* Take back the shown rating on its card. The server's card is the truth. If the reload failed too, use the card as it was before. Do it before the caller can try again. */
+          const unrated = answer?.find((set) => set.id === (next as { setId?: string }).setId) ?? (answer ? undefined : before);
+          if (unrated) setSets((current) => current.map((set) => (set.id === unrated.id && set.schedule.reps !== unrated.schedule.reps ? unrated : set)));
         }
         if (--pending.current === 0 && answer) setSets(answer);
+        return ok;
       });
+      queue.current = saved.then(() => undefined);
+      return saved;
     },
     [bookId],
   );
