@@ -91,6 +91,7 @@ describe("createLoader subscribers", () => {
 describe("preloadWhenIdle", () => {
   afterEach(() => {
     vi.useRealTimers();
+    vi.unstubAllGlobals();
   });
 
   it("starts every loader asked for from one idle callback, and none after a cancel", () => {
