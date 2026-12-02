@@ -2,6 +2,7 @@
 
 - **Standard:** ASD-STE100 (Simplified Technical English)
 - **Status:** Draft 2, 2026-11-28. Draft 2 adds section 9, the research agenda. Section 9 proposes changes to section 5. Decide them before Phase 1 starts.
+- **Research record:** `docs/research/interface-shift/findings.md` (round 2, 2026-12-01). It proposes changes P1 to P15 to this plan. None is decided.
 - **Replaces:** the commercial roadmap direction. The spec `margo_r_d_specification_asd_ste100.md` stays the source for the vocabulary and the research rules (RULE-01 to RULE-07).
 
 ## 1. Goal
