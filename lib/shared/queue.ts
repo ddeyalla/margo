@@ -1,4 +1,5 @@
 import { lastRecord, recordSignal } from "./confidence";
+import type { CourseHorizon } from "./courses";
 import { DEFAULT_DAILY_LOAD, type CardSet, type Cue, type DailyLoad, type Rating, type Schedule } from "./types";
 import { compareIso } from "./time";
 
@@ -87,24 +88,87 @@ const reviewedOn = (sets: readonly CardSet[], day: string): number =>
   sets.filter((set) => set.introducedOn !== day && (set.history ?? []).some((record) => !record.test && studyDay(new Date(record.at)) === day)).length;
 
 /**
- * The sets to review now, in order: learning steps that are ready, then due reviews, then new sets. A learning
- * step is already under way and minutes away, so it always comes. Due reviews stop at what is left of the day's
- * review limit, most overdue first, and new sets at what is left of its new limit. What goes over is still due
- * tomorrow and is not counted or shown anywhere: a backlog never grows into a number. Sets with no cues are skipped.
+ * FSRS power-law retrievability R(t, S) in [0, 1] for a review-state card, or null when not in review.
+ * Near-threshold items (R in [0.70, 0.88]) have the highest memory gain per review minute.
  */
-export const reviewQueue = (sets: CardSet[], now: Date, load: DailyLoad = DEFAULT_LOAD): CardSet[] => {
+export const retrievability = (schedule: Schedule, now: Date): number | null => {
+  if (schedule.state !== "review" || !schedule.lastReview || schedule.stability <= 0) return null;
+  const elapsedDays = Math.max(0, (now.getTime() - new Date(schedule.lastReview).getTime()) / 86_400_000);
+  const factor = 19 / 81;
+  return Math.pow(1 + (factor * elapsedDays) / schedule.stability, -0.5);
+};
+
+/** True when any cue in this set is tagged as a misconception (high-confidence wrong >= 70%). */
+export const isMisconceptionSet = (set: CardSet): boolean =>
+  set.cues.some((cue) => {
+    if (cue.misconception) return true;
+    const last = lastRecord(set, cue.id);
+    return Boolean(last && recordSignal(last) === "misconception");
+  });
+
+/**
+ * Duration/horizon-aware daily review cap (Cepeda ridgeline scaling):
+ * - Sprint: tight cap so backlog never crowds out sprint study
+ * - Focused: balanced default load
+ * - Deep Mastery: generous cap for long-term retention
+ */
+export const horizonLoad = (horizon: CourseHorizon, base: DailyLoad = DEFAULT_LOAD): DailyLoad => {
+  if (horizon === "sprint") {
+    return { reviewsPerDay: Math.min(base.reviewsPerDay, 12), newPerDay: Math.min(base.newPerDay, 4) };
+  }
+  if (horizon === "deep") {
+    return { reviewsPerDay: Math.max(base.reviewsPerDay, 30), newPerDay: Math.max(base.newPerDay, 8) };
+  }
+  return base;
+};
+
+export interface QueueTriageOptions {
+  /** True when these cards belong to an active Course (prioritized ahead of general backlog). */
+  activeCourse?: boolean;
+}
+
+const triageTier = (set: CardSet, now: Date, options?: QueueTriageOptions): number => {
+  if (isMisconceptionSet(set)) return 0;
+  const r = retrievability(set.schedule, now);
+  const nearThreshold = r !== null && r >= 0.7 && r <= 0.88;
+  if (options?.activeCourse && nearThreshold) return 1;
+  if (options?.activeCourse) return 2;
+  if (nearThreshold) return 3;
+  return 4;
+};
+
+/**
+ * The sets to review now, in order: learning steps that are ready, then due reviews (triaged by value-per-minute:
+ * misconceptions first, then active-Course near-threshold R in [0.70, 0.88], then remaining due), then new sets.
+ * Sets with no cues are skipped.
+ */
+export const reviewQueue = (
+  sets: CardSet[],
+  now: Date,
+  load: DailyLoad = DEFAULT_LOAD,
+  options?: QueueTriageOptions,
+): CardSet[] => {
   const live = sets.filter((set) => set.cues.length > 0);
   const byDue = (a: CardSet, b: CardSet) => compareIso(a.schedule.due, b.schedule.due);
-  const learning = live.filter((set) => inLearning(set.schedule) && isDue(set.schedule, now)).sort(byDue);
+  const byTriage = (a: CardSet, b: CardSet) => {
+    const tierDiff = triageTier(a, now, options) - triageTier(b, now, options);
+    if (tierDiff !== 0) return tierDiff;
+    return byDue(a, b);
+  };
+  const learning = live.filter((set) => inLearning(set.schedule) && isDue(set.schedule, now)).sort(byTriage);
   const today = studyDay(now);
   const due = live
     .filter((set) => set.schedule.state === "review" && isDue(set.schedule, now))
-    .sort(byDue)
+    .sort(byTriage)
     .slice(0, Math.max(0, load.reviewsPerDay - reviewedOn(sets, today)));
   const introduced = sets.filter((set) => set.introducedOn === today).length;
   const fresh = live
     .filter((set) => set.schedule.state === "new")
-    .sort((a, b) => compareIso(a.createdAt, b.createdAt))
+    .sort((a, b) => {
+      const miscDiff = (isMisconceptionSet(a) ? 0 : 1) - (isMisconceptionSet(b) ? 0 : 1);
+      if (miscDiff !== 0) return miscDiff;
+      return compareIso(a.createdAt, b.createdAt);
+    })
     .slice(0, Math.max(0, load.newPerDay - introduced));
   return [...learning, ...due, ...fresh];
 };

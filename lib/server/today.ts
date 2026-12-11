@@ -2,7 +2,7 @@ import { courseSteps, type Course } from "@/lib/shared/courses";
 import { emptyActivity, minutes } from "@/lib/shared/mastery";
 import { isPassed, stepStates, stepKey } from "@/lib/shared/quiz";
 import { countWords, minutesLeft } from "@/lib/shared/reading-time";
-import { reviewQueue, studyDay } from "@/lib/shared/schedule";
+import { horizonLoad, isMisconceptionSet, reviewQueue, studyDay } from "@/lib/shared/schedule";
 import { dayWork, MINIMUM_MINUTES, meetsMinimum, streakOf, type Streak } from "@/lib/shared/streak";
 import type { BookId, BookState } from "@/lib/shared/types";
 import { readActivity } from "./activity";
@@ -67,12 +67,28 @@ export const readToday = async (now = new Date()): Promise<Today> => {
   );
   const states = entries.flatMap((entry) => (entry.state ? [{ entry, state: entry.state }] : []));
 
+  const activeCourseBookIds = new Map<BookId, Course>();
+  for (const course of courses) {
+    for (const step of courseSteps(course)) activeCourseBookIds.set(step.bookId, course);
+    for (const unit of course.units) {
+      if (unit.unitResourceId) activeCourseBookIds.set(unit.unitResourceId, course);
+    }
+  }
+
   let due = 0;
-  let dueBook: (TodayBook & { due: number }) | null = null;
+  let dueBook: (TodayBook & { due: number; priority: number }) | null = null;
   for (const { entry, state } of states) {
-    const count = reviewQueue(state.cardSets, now, dailyLoad).length;
+    const course = activeCourseBookIds.get(entry.id);
+    const load = course?.horizon ? horizonLoad(course.horizon, dailyLoad) : dailyLoad;
+    const queued = reviewQueue(state.cardSets, now, load, { activeCourse: Boolean(course) });
+    const count = queued.length;
     due += count;
-    if (count && (!dueBook || count > dueBook.due)) dueBook = { id: entry.id, title: entry.title, due: count };
+    if (!count) continue;
+    const hasMisconception = queued.some(isMisconceptionSet);
+    const priority = (hasMisconception ? 100 : 0) + (course ? 50 : 0);
+    if (!dueBook || priority > dueBook.priority || (priority === dueBook.priority && count > dueBook.due)) {
+      dueBook = { id: entry.id, title: entry.title, due: count, priority };
+    }
   }
 
   let quiz: Today["quiz"] = null;

@@ -3,10 +3,12 @@ import { connection } from "next/server";
 import { ArrowRight } from "lucide-react";
 import clsx from "clsx";
 import { readActivity } from "@/lib/server/activity";
+import { detectStaleCards, type StaleCardUpdate } from "@/lib/server/freshness";
 import { pendingSuggestions, type PendingSuggestion } from "@/lib/server/suggestions";
 import { readToday, type Today } from "@/lib/server/today";
 import { dayTimes, emptyActivity, lastDays, learned, type DayTime } from "@/lib/shared/mastery";
 import { SuggestionInbox } from "./SuggestionInbox";
+import { WhatChangedCard } from "./WhatChangedCard";
 
 const plural = (count: number, noun: string) => `${count} ${noun}${count === 1 ? "" : "s"}`;
 
@@ -58,7 +60,7 @@ function WeekDots({ days }: { days: DayTime[] }) {
 export async function TodayCard() {
   await connection();
   const now = new Date();
-  const [today, activity, suggestions] = await Promise.all([
+  const [today, activity, suggestions, staleUpdates] = await Promise.all([
     readToday(now).catch((error: unknown) => {
       console.warn("Could not read today:", error);
       return null;
@@ -68,10 +70,14 @@ export async function TodayCard() {
       console.warn("Could not read suggestions:", error);
       return [] as PendingSuggestion[];
     }),
+    detectStaleCards().catch((error: unknown) => {
+      console.warn("Could not detect stale cards:", error);
+      return [] as StaleCardUpdate[];
+    }),
   ]);
   if (!today) return null;
   const { start, current, streak } = today;
-  if (!start && !current && !suggestions.length && !today.minutesToday && !streak.current) return null;
+  if (!start && !current && !suggestions.length && !staleUpdates.length && !today.minutesToday && !streak.current) return null;
   const { headline, action } = nextStep(today);
   const keepReading = start && start.kind !== "read" && current && current.minutesLeft !== 0 ? current : null;
 
@@ -126,6 +132,7 @@ export async function TodayCard() {
           ) : null}
         </div>
       ) : null}
+      <WhatChangedCard updates={staleUpdates} />
       <SuggestionInbox suggestions={suggestions} />
     </section>
   );

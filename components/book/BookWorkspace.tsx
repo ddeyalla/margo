@@ -35,7 +35,9 @@ import { ErrorBanner, Toast, useToast } from "./FloatingMessages";
 import { LazyEpubReader, LazyMarkdownReader, LazyPdfReader } from "./LazyReader";
 import { CoverageStrip } from "@/components/reader/CoverageStrip";
 import { PredictionPromptCard } from "@/components/reader/PredictionPromptCard";
+import { WarmUpModal } from "@/components/reader/WarmUpModal";
 import { signalOf } from "@/lib/shared/confidence";
+import { reviewQueue } from "@/lib/shared/queue";
 import { useNoticeExit } from "./noticeExit";
 import type { PlaceStore, ReadingSpot } from "./place";
 import { FocusClock } from "./FocusSession";
@@ -524,6 +526,20 @@ export function BookWorkspace({
     () => courses.find((c) => c.unitIndex !== undefined) ?? null,
     [courses],
   );
+  const [openedAt] = useState(() => new Date());
+  const [warmUpDismissed, setWarmUpDismissed] = useState(false);
+  const warmUpDueCount = useMemo(() => {
+    if (!activeUnitCourse || (activeUnitCourse.unitIndex ?? 0) < 1) return 0;
+    return reviewQueue(cards.sets, openedAt, cards.load, { activeCourse: true }).length;
+  }, [activeUnitCourse, cards.sets, cards.load, openedAt]);
+  const showWarmUp =
+    !warmUpDismissed &&
+    warmUpDueCount > 0 &&
+    Boolean(activeUnitCourse && (activeUnitCourse.unitIndex ?? 0) >= 1) &&
+    !reviewing &&
+    !quizChapter &&
+    !study.shown &&
+    !error;
   const unitCoverage = useMemo(() => {
     if (!activeUnitCourse) return null;
     const unitQuiz = quizzes.quizzes.find((q) => q.chapter === activeUnitCourse.unitTitle) ?? quizzes.quizzes[0] ?? null;
@@ -725,6 +741,18 @@ export function BookWorkspace({
                     <SheetWaiting onClose={closeReview} />
                   )}
                 </ModalOpener>
+              ) : null}
+              {showWarmUp && activeUnitCourse ? (
+                <WarmUpModal
+                  courseName={activeUnitCourse.name}
+                  unitNumber={(activeUnitCourse.unitIndex ?? 0) + 1}
+                  dueCount={warmUpDueCount}
+                  onStart={() => {
+                    setWarmUpDismissed(true);
+                    setReviewing(true);
+                  }}
+                  onSkip={() => setWarmUpDismissed(true)}
+                />
               ) : null}
               {!reviewing && !quizChapter && !study.shown && !spotlight && !noticeExit.shown ? (
                 <QuizNotice
