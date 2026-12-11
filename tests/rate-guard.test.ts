@@ -25,4 +25,19 @@ describe("rate guard", () => {
     expect(guard.claim("a", 0)).toBe(true);
     expect(guard.claim("b", 0)).toBe(false);
   });
+
+  it("keeps claims for cards still at the same count during prune, and drops cards that moved on", () => {
+    const guard = createRateGuard();
+    guard.claim("a", 0);
+    guard.claim("b", 0);
+    guard.prune([
+      { id: "a", schedule: { reps: 0 } },
+      { id: "b", schedule: { reps: 1 } },
+      { id: "c", schedule: { reps: 0 } },
+    ]);
+    /* Card "a" did not advance yet: its claim stays protected. */
+    expect(guard.claim("a", 0)).toBe(false);
+    /* Card "b" moved to reps 1, so the old claim at 0 was pruned. */
+    expect(guard.claim("b", 0)).toBe(true);
+  });
 });

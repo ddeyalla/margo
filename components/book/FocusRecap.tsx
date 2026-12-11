@@ -40,7 +40,7 @@ export function FocusRecap({
       veiled
       lightDismiss={false}
       /* Words written from memory stay when Esc is pressed in the field. */
-      typingKeepsEscape
+      typingKeepsEscape={text.trim().length > 0}
       onClose={onSkip}
     >
       <form

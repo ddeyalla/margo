@@ -1,12 +1,12 @@
 "use client";
 
-import { createContext, use, useRef, useState, type ComponentProps, type ComponentType } from "react";
+import { createContext, use, useEffect, useRef, useState, type ComponentProps, type ComponentType } from "react";
 import { Search } from "lucide-react";
 import type { SearchDialog as SearchDialogView } from "@/components/search/SearchDialog";
 import type { TypedAhead } from "@/components/search/shortcut";
-import { BookModal, focusedElement, ModalDialog } from "@/components/ui/dialog";
+import { Button } from "@/components/ui";
+import { BookModal, focusedElement, ModalDialog, ModalOpener } from "@/components/ui/dialog";
 import { createLoader, preloadWhenIdle, useLoader, type Loader } from "@/components/ui/lazyLoad";
-import { lazyView } from "@/components/ui/lazyView";
 import type { PanelTab } from "@/lib/shared/types";
 
 /* The panel tabs and the sheets are large: Markdown with its remark stack, the CodeMirror editor, the cards. They
@@ -25,20 +25,56 @@ const loadDeeper = createLoader(() => import("@/components/study/GoDeeperSheet")
 const loadRecap = createLoader(() => import("./FocusRecap").then((m) => m.FocusRecap));
 const loadSearch = createLoader(() => import("@/components/search/SearchDialog").then((m) => m.SearchDialog));
 
-/** Holds the place of a tab while its code loads. It fills the same flex space as the tab, so nothing shifts. */
-function TabPlaceholder() {
-  return <div aria-hidden className="min-h-0 flex-1" />;
+/** Holds the place of a tab while its code loads, or offers Retry if the load failed. It fills the same flex space as the tab, so nothing shifts. */
+function TabPlaceholder({ failed, onRetry }: { failed: boolean; onRetry(): void }) {
+  if (!failed) return <div aria-hidden className="min-h-0 flex-1" />;
+  return (
+    <div role="status" className="flex min-h-0 flex-1 flex-col items-center justify-center gap-2 px-4 text-center text-label text-dim">
+      <span>Could not load this panel.</span>
+      <Button size="sm" onClick={onRetry}>
+        Retry
+      </Button>
+    </div>
+  );
+}
+
+/** A lazy side-panel tab. Shows its placeholder while loading, and offers Retry if the load fails. */
+function lazyTab<P extends object>(loader: Loader<ComponentType<P>>): ComponentType<P> {
+  return function LazyTab(props: P) {
+    const { value: Loaded, failed } = useLoader(loader);
+    return Loaded ? <Loaded {...props} /> : <TabPlaceholder failed={failed} onRetry={() => loader.preload()} />;
+  };
 }
 
 /** What the loading shell needs from the sheet it stands in for. */
-const ShellContext = createContext<{ onClose(): void; shown: boolean }>({ onClose: () => {}, shown: true });
+const ShellContext = createContext<{ onClose(): void; shown: boolean; failed?: boolean; onRetry?(): void }>({ onClose: () => {}, shown: true });
 
-/** Stands in for a sheet while its code loads: the same modal, empty, with the book already veiled. Close and Escape work, so a slow or failed load never traps the reader. */
+/** Stands in for a sheet while its code loads: the same modal, empty, with the book already veiled. Close and Escape work, and a failed load offers Retry. */
 function SheetShell() {
-  const { onClose, shown } = use(ShellContext);
+  const { onClose, shown, failed = false, onRetry } = use(ShellContext);
+  const retryRef = useRef<HTMLButtonElement>(null);
+  useEffect(() => {
+    if (failed && shown) retryRef.current?.focus();
+  }, [failed, shown]);
+  const retry = () => {
+    /* Retry removes its button; keep focus on the dialog so Escape still closes it. */
+    retryRef.current?.closest("dialog")?.focus();
+    onRetry?.();
+  };
   return (
-    <BookModal label="Loading" heading={null} closeLabel="Close" veiled lightDismiss={false} shown={shown} onEscape={onClose} onClose={onClose}>
-      <div aria-hidden className="h-40 w-full" />
+    <BookModal label={failed ? "Could not load" : "Loading"} heading={null} closeLabel="Close" veiled lightDismiss={false} shown={shown} onEscape={onClose} onClose={onClose}>
+      {failed ? (
+        <div role="status" className="flex h-40 w-full flex-col items-center justify-center gap-3 text-center text-label text-dim">
+          <span>Could not load. Try again.</span>
+          {onRetry ? (
+            <Button ref={retryRef} size="sm" onClick={retry}>
+              Retry
+            </Button>
+          ) : null}
+        </div>
+      ) : (
+        <div aria-hidden className="h-40 w-full" />
+      )}
     </BookModal>
   );
 }
@@ -52,19 +88,23 @@ export function SheetWaiting({ onClose }: { onClose(): void }) {
   );
 }
 
-/** A lazy sheet. The shell that shows while it loads, or when the load fails, gets the sheet's own close and `shown`. */
+/** A lazy sheet. The shell that shows while it loads, or when the load fails, gets the sheet's own close, `shown`, and opener. */
 function lazySheet<P extends object>(loader: Loader<ComponentType<P>>, closeOf: (props: P) => () => void): ComponentType<P & { shown?: boolean }> {
   return function LazySheet(props: P & { shown?: boolean }) {
-    const { value: Loaded } = useLoader(loader);
-    const value = { onClose: closeOf(props), shown: props.shown ?? true };
-    return <ShellContext value={value}>{Loaded ? <Loaded {...props} /> : <SheetShell />}</ShellContext>;
+    const { value: Loaded, failed } = useLoader(loader);
+    const value = { onClose: closeOf(props), shown: props.shown ?? true, failed, onRetry: () => loader.preload() };
+    return (
+      <ModalOpener>
+        <ShellContext value={value}>{Loaded ? <Loaded {...props} /> : <SheetShell />}</ShellContext>
+      </ModalOpener>
+    );
   };
 }
 
-export const ChatTab = lazyView(loadChat, <TabPlaceholder />);
-export const NotesTab = lazyView(loadNotes, <TabPlaceholder />);
-export const HighlightsTab = lazyView(loadHighlights, <TabPlaceholder />);
-export const CardsTab = lazyView(loadCards, <TabPlaceholder />);
+export const ChatTab = lazyTab(loadChat);
+export const NotesTab = lazyTab(loadNotes);
+export const HighlightsTab = lazyTab(loadHighlights);
+export const CardsTab = lazyTab(loadCards);
 export const ReviewSheet = lazySheet(loadReview, (props) => props.onClose);
 export const QuizSheet = lazySheet(loadQuiz, (props) => props.onClose);
 export const GoDeeperSheet = lazySheet(loadDeeper, (props) => props.study.close);

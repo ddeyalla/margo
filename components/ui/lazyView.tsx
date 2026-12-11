@@ -87,7 +87,9 @@ export function deferTrigger<P extends object>(
     useLayoutEffect(() => {
       if (!Full || !focused.current) return;
       focused.current = false;
-      host.current?.querySelector<HTMLElement>("button, [tabindex]")?.focus();
+      /* If the real view already moved focus (for example into an opened popover or menu), leave it there. */
+      const now = document.activeElement;
+      if (!now || now === document.body) host.current?.querySelector<HTMLElement>("button, [tabindex]")?.focus();
     }, [Full]);
     return (
       /* `display: contents` keeps the trigger a direct child of its row, so the layout is the same before and after. */

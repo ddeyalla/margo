@@ -2,7 +2,7 @@
 import { createElement as h, act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, describe, expect, it } from "vitest";
-import { ModalDialog } from "@/components/ui/dialog";
+import { BookModal, ModalDialog, ModalOpener } from "@/components/ui/dialog";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -37,6 +37,40 @@ describe("ModalDialog opener", () => {
     await act(async () => root!.render(h(ModalDialog, { opener: button, onClose() {} }, h("p", null, "Body"))));
     /* The field goes away, as the plain search box does when the real dialog replaces it. Then the dialog closes. */
     field.remove();
+    await act(async () => root!.render(null));
+    await act(async () => void (await Promise.resolve()));
+    expect(document.activeElement).toBe(button);
+  });
+
+  it("returns focus to the original button after a BookModal swaps from a loading shell to the real sheet", async () => {
+    host = document.createElement("div");
+    document.body.append(host);
+    const button = document.createElement("button");
+    host.append(button);
+    button.focus();
+    expect(document.activeElement).toBe(button);
+    const mount = document.createElement("div");
+    host.append(mount);
+    root = createRoot(mount);
+    /* First, the shell dialog mounts and takes focus onto itself. */
+    await act(async () =>
+      root!.render(
+        h(ModalOpener, {
+          children: h(BookModal, { key: "shell", label: "Loading", heading: null, closeLabel: "Close", onClose() {}, children: h("div") }),
+        }),
+      ),
+    );
+    expect(document.activeElement?.tagName).toBe("DIALOG");
+    /* Then the real sheet replaces the shell inside the same ModalOpener. */
+    await act(async () =>
+      root!.render(
+        h(ModalOpener, {
+          children: h(BookModal, { key: "real", label: "Review", heading: null, closeLabel: "Close", onClose() {}, children: h("p", null, "Card") }),
+        }),
+      ),
+    );
+    expect(document.activeElement?.tagName).toBe("DIALOG");
+    /* Closing returns focus to the original button, not to body. */
     await act(async () => root!.render(null));
     await act(async () => void (await Promise.resolve()));
     expect(document.activeElement).toBe(button);

@@ -96,6 +96,17 @@ describe("rating a card", () => {
     expect(cards().sets[0].schedule.reps).toBe(0);
   });
 
+  it("counts a rating as not saved when the server reports applied: false, even if another tab bumped reps by 1", async () => {
+    const cards = await mountCards();
+    const ratedByOtherTab = changeCardsWith([set] as CardSet[], review(0), now, applyReview);
+    vi.stubGlobal("fetch", async () => new Response(JSON.stringify({ cardSets: ratedByOtherTab, applied: false }), { status: 200 }));
+    let saved: boolean | undefined;
+    await act(async () => void (saved = await cards().change(review(0))));
+    expect(saved).toBe(false);
+    expect(cards().notice?.kind).toBe("error");
+    expect(cards().sets[0].schedule.reps).toBe(1);
+  });
+
   it("takes the card from the reload when the reload worked, not the card from before the rating", async () => {
     const cards = await mountCards();
     const served = { ...set, cues: set.cues.map((cue) => ({ ...cue, question: "Edited on the server?" })) } as CardSet;

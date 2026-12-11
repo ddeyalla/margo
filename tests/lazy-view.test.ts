@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { createElement as h, type ComponentType } from "react";
+import { createElement as h, useLayoutEffect, type ComponentType } from "react";
 import { createRoot } from "react-dom/client";
 import { act } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -92,7 +92,8 @@ describe("deferTrigger", () => {
     /* The code is not in yet: the plain trigger stays. */
     expect(container.querySelector("[data-shell]")).not.toBeNull();
     await act(async () => gate.resolve(Full));
-    await vi.waitFor(() => expect(container.querySelector("[data-shell]")).toBeNull());
+    await act(async () => void (await new Promise((resolve) => setTimeout(resolve, 10))));
+    expect(container.querySelector("[data-shell]")).toBeNull();
     /* The popup is open once. It did not toggle closed. */
     expect(container.querySelectorAll("#trigger")).toHaveLength(1);
     expect(container.querySelector("#trigger")?.getAttribute("data-open")).toBe("true");
@@ -105,7 +106,8 @@ describe("deferTrigger", () => {
     await act(async () => press(container.querySelector<HTMLElement>("#trigger")!, "pointerdown"));
     await act(async () => gate.resolve(Full));
     await act(async () => press(document.body, "pointerup"));
-    await vi.waitFor(() => expect(container.querySelector("[data-shell]")).toBeNull());
+    await act(async () => void (await new Promise((resolve) => setTimeout(resolve, 10))));
+    expect(container.querySelector("[data-shell]")).toBeNull();
   });
 
   it("tells the plain trigger when the load failed", async () => {
@@ -147,7 +149,8 @@ describe("deferTrigger", () => {
       press(trigger, "pointerup");
       trigger.click();
     });
-    await vi.waitFor(() => expect(container.querySelector("[data-shell]")).toBeNull());
+    await act(async () => void (await new Promise((resolve) => setTimeout(resolve, 10))));
+    expect(container.querySelector("[data-shell]")).toBeNull();
     expect(container.querySelector("#trigger")?.getAttribute("data-open")).toBe("true");
   });
 
@@ -184,6 +187,23 @@ describe("deferTrigger", () => {
     container.querySelector<HTMLElement>("#trigger")!.focus();
     await act(async () => gate.resolve(Full));
     expect(document.activeElement).toBe(container.querySelector("#trigger"));
+  });
+
+  it("leaves focus where the real view placed it when it opened on mount", async () => {
+    const FullWithField: ComponentType<Props & { defaultOpen?: boolean }> = ({ label, defaultOpen }) => {
+      useLayoutEffect(() => {
+        if (defaultOpen) document.querySelector<HTMLElement>("#pop-field")?.focus();
+      }, [defaultOpen]);
+      return h("div", null, h("button", { id: "trigger", type: "button" }, label), defaultOpen ? h("input", { id: "pop-field" }) : null);
+    };
+    const gate = deferred<typeof FullWithField>();
+    const Trigger = deferTrigger(createLoader(() => gate.promise), Shell);
+    const { container } = await mount(h(Trigger, { label: "Aa" }));
+    const button = container.querySelector<HTMLElement>("#trigger")!;
+    button.focus();
+    await act(async () => button.click());
+    await act(async () => gate.resolve(FullWithField));
+    expect(document.activeElement).toBe(container.querySelector("#pop-field"));
   });
 });
 

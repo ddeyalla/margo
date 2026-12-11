@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useState } from "react";
 import { Button } from "@/components/ui";
 import { BookModal } from "@/components/ui/dialog";
 import { ratedRight, signalOf, type Signal } from "@/lib/shared/confidence";
@@ -22,8 +22,8 @@ export function ReviewSheet({ bookId, cards, provider, onClose, onJump }: { book
   /* What each rating this session meant, for the summary at the end. */
   const [seen, setSeen] = useState<{ question: string; signal: Signal | null }[]>([]);
   /* A rating can show a moment late, so a second key press on the same card must not count twice. */
-  const guard = useRef(createRateGuard());
-  useEffect(() => guard.current.reset(), [cards.sets]);
+  const [guard] = useState(createRateGuard);
+  useEffect(() => guard.prune(cards.sets), [guard, cards.sets]);
   const queue = reviewQueue(cards.sets, now, cards.load);
   const head = queue[0];
   const comeBack = head ? null : nextLearningAt(cards.sets, now);
@@ -45,7 +45,7 @@ export function ReviewSheet({ bookId, cards, provider, onClose, onJump }: { book
   }, [comeBack]);
 
   const rate = (set: CardSet, cueId: string, rating: Rating, stance: Stance, aided: boolean) => {
-    if (!guard.current.claim(set.id, set.schedule.reps)) return;
+    if (!guard.claim(set.id, set.schedule.reps)) return;
     const { reps } = set.schedule;
     const question = set.cues.find((cue) => cue.id === cueId)?.question ?? "";
     const entry = { question, signal: signalOf(ratedRight(rating), stance.confidence) };
@@ -54,7 +54,7 @@ export function ReviewSheet({ bookId, cards, provider, onClose, onJump }: { book
     /* If the save fails, `change` has put the card back. Give the claim back and take the count back, so a second try counts once. */
     void cards.change({ op: "review", setId: set.id, cueId, rating, reps, ...(aided ? { aided } : {}), ...stance }).then((saved) => {
       if (saved) return;
-      guard.current.release(set.id, reps);
+      guard.release(set.id, reps);
       setSeen((list) => list.filter((item) => item !== entry));
       setDone((n) => n - 1);
     });

@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef, useState, type ComponentProps, type ReactNode } from "react";
+import { createContext, useContext, useEffect, useRef, useState, type ComponentProps, type ReactNode } from "react";
 import { X } from "lucide-react";
 import clsx from "clsx";
 import { isTextEntry } from "@/lib/client/keys";
@@ -8,6 +8,21 @@ import { IconButton } from ".";
 
 /** The element that has focus now, or null. Read it before a dialog's own field can take focus. */
 export const focusedElement = (): HTMLElement | null => (typeof document !== "undefined" && document.activeElement instanceof HTMLElement ? document.activeElement : null);
+
+/** Lets a loading shell and the real modal that replaces it share the element that had focus before either mounted. */
+const ModalOpenerContext = createContext<HTMLElement | null | undefined>(undefined);
+
+/**
+ * Captures the focused element once on mount and shares it with any `BookModal` inside.
+ * Use around a modal that swaps from a loading shell to its real view, so closing returns focus to the real opener.
+ * Nested wrappers keep an outer opener if one is already set.
+ */
+export function ModalOpener({ children }: { children: ReactNode }) {
+  const outer = useContext(ModalOpenerContext);
+  const [captured] = useState(() => (outer !== undefined ? outer : focusedElement()));
+  const opener = outer !== undefined ? outer : captured;
+  return <ModalOpenerContext value={opener}>{children}</ModalOpenerContext>;
+}
 
 /**
  * A modal `<dialog>` on the top layer from the moment it mounts. The browser traps focus in it and closes it
@@ -122,6 +137,7 @@ export function BookModal({
   lightDismiss = true,
   typingKeepsEscape = false,
   shown = true,
+  opener: givenOpener,
   onEscape,
   onClose,
   children,
@@ -136,17 +152,22 @@ export function BookModal({
   typingKeepsEscape?: boolean;
   /** Off hides the modal and keeps what is inside it, such as answers typed so far. See ModalDialog. */
   shown?: boolean;
+  /** Where focus goes back to on close. Falls back to `ModalOpener` when wrapped in one. */
+  opener?: HTMLElement | null;
   /** Takes over Escape: the browser does not close the dialog, and this runs instead. For a close that can fail, such as a save. */
   onEscape?(): void;
   onClose(): void;
   children: ReactNode;
 }) {
+  const inheritedOpener = useContext(ModalOpenerContext);
+  const opener = givenOpener !== undefined ? givenOpener : inheritedOpener;
   return (
     <ModalDialog
       aria-label={label}
       tabIndex={-1}
       lightDismiss={lightDismiss}
       shown={shown}
+      opener={opener}
       onClose={onClose}
       onCancel={(event) => {
         const now = document.activeElement;

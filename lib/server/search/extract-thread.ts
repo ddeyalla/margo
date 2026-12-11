@@ -90,7 +90,8 @@ const inThread = (job: ExtractJob) =>
         else reject(failure(reply.message, reply.stack, reply.code));
       }),
     );
-    worker.once("error", (error: Error & { code?: string }) =>
+    /* Stay attached after settling: a second error during `worker.terminate()` must not turn into an uncaught exception. */
+    worker.on("error", (error: Error & { code?: string }) =>
       finish(() => {
         /* Before "online", or with a load error, the thread did not run the book. After it, the thread ran and failed (also out of memory). */
         if (!online || LOAD_CODES.has(error.code ?? "")) reject(new ThreadUnavailable(error.message));

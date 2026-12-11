@@ -19,6 +19,7 @@ import { useBookSearch } from "@/components/search/useBookSearch";
 import { useStudy } from "@/components/study/useStudy";
 import type { OpenFailure } from "@/components/reader/errors";
 import type { ReaderHandle, ReaderMeta, ReaderProps, SelectionRect, TocEntry } from "@/components/reader/types";
+import { ModalOpener } from "@/components/ui/dialog";
 import { createStore, useStableCallback } from "@/components/ui/store";
 import { useResolvedTheme } from "@/components/ui/theme";
 import { patchBookState } from "@/lib/client/api";
@@ -656,11 +657,13 @@ export function BookWorkspace({
               ) : null}
               {/* The card type depends on the tutor, so the cards wait for the provider list. The shell shows and closes meanwhile. */}
               {reviewing ? (
-                providers !== null ? (
-                  <ReviewSheet bookId={book.id} cards={cards} provider={provider && !unavailable ? provider : null} onClose={closeReview} onJump={jumpTo} />
-                ) : (
-                  <SheetWaiting onClose={closeReview} />
-                )
+                <ModalOpener>
+                  {providers !== null ? (
+                    <ReviewSheet bookId={book.id} cards={cards} provider={provider && !unavailable ? provider : null} onClose={closeReview} onJump={jumpTo} />
+                  ) : (
+                    <SheetWaiting onClose={closeReview} />
+                  )}
+                </ModalOpener>
               ) : null}
               {!reviewing && !quizChapter && !study.shown && !spotlight && !noticeExit.shown ? (
                 <QuizNotice

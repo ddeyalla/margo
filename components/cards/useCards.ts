@@ -26,10 +26,10 @@ const METHOD: Record<CardChange["op"], "PATCH" | "DELETE"> = {
   "delete-set": "DELETE",
 };
 
-const readSets = async (response: Response): Promise<{ cardSets: CardSet[]; added?: number; reason?: string | null }> => {
-  const body = (await response.json().catch(() => null)) as { cardSets?: CardSet[]; error?: string; added?: number; reason?: string | null } | null;
+const readSets = async (response: Response): Promise<{ cardSets: CardSet[]; added?: number; reason?: string | null; applied?: boolean }> => {
+  const body = (await response.json().catch(() => null)) as { cardSets?: CardSet[]; error?: string; added?: number; reason?: string | null; applied?: boolean } | null;
   if (!response.ok || !body?.cardSets) throw new Error(body?.error ?? `Saving cards failed with ${response.status}.`);
-  return { cardSets: body.cardSets, added: body.added, reason: body.reason };
+  return { cardSets: body.cardSets, added: body.added, reason: body.reason, applied: body.applied };
 };
 
 /** The cards the server holds, or null when it can't be reached. */
@@ -135,17 +135,28 @@ export function useCards(bookId: BookId, initial: CardSet[], initialLoad: DailyL
             headers: { "Content-Type": "application/json" },
             body: JSON.stringify(next),
           });
-          answer = (await readSets(response)).cardSets;
-          /* The server drops a stale rating and still answers 200. A rating is saved only when the card is one count further. */
-          if (next.op === "review" && answer.find((set) => set.id === next.setId)?.schedule.reps !== next.reps + 1) throw new Error("The rating was not saved. The card had changed.");
+          const result = await readSets(response);
+          answer = result.cardSets;
+          /* The server drops a stale rating and still answers 200. A rating is saved only when the server applied it. */
+          if (
+            next.op === "review" &&
+            (result.applied === false || (result.applied === undefined && answer.find((set) => set.id === next.setId)?.schedule.reps !== next.reps + 1))
+          )
+            throw new Error("The rating was not saved. The card had changed.");
         } catch (error) {
           ok = false;
           setNotice({ kind: "error", text: error instanceof Error ? error.message : "Saving the change failed." });
           /* The change was shown at once; take the server's cards back so the list shows what was really saved. */
           answer ??= await fetchSets(bookId);
-          /* Take back the shown rating on its card. The server's card is the truth. If the reload failed too, use the card as it was before. Do it before the caller can try again. */
-          const unrated = answer?.find((set) => set.id === (next as { setId?: string }).setId) ?? (answer ? undefined : before);
-          if (unrated) setSets((current) => current.map((set) => (set.id === unrated.id && set.schedule.reps !== unrated.schedule.reps ? unrated : set)));
+          /* Take back the shown rating on its card. The server's card is the truth. If the reload failed too, use the card as it was before. Read `before` inside the updater so any queued rating runs first. */
+          const serverCard = answer?.find((set) => set.id === (next as { setId?: string }).setId);
+          if (serverCard || !answer) {
+            setSets((current) => {
+              const unrated = serverCard ?? before;
+              if (!unrated) return current;
+              return current.map((set) => (set.id === unrated.id && set.schedule.reps !== unrated.schedule.reps ? unrated : set));
+            });
+          }
         }
         if (--pending.current === 0 && answer) setSets(answer);
         return ok;

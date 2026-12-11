@@ -122,11 +122,20 @@ const handle = (method: "PATCH" | "DELETE") =>
   withBook(async ({ book, request }) => {
     const change = parseChange(await readBody(request), method);
     if (typeof change === "string") return badRequest(change);
-    const saved = await updateBookState(book.id, (state) => ({ ...state, cardSets: changeCards(state.cardSets, change, new Date()) }));
+    let applied = true;
+    const saved = await updateBookState(book.id, (state) => {
+      const cardSets = changeCards(state.cardSets, change, new Date());
+      if (change.op === "review") {
+        const before = state.cardSets.find((set) => set.id === change.setId);
+        const after = cardSets.find((set) => set.id === change.setId);
+        applied = !!before && !!after && after !== before;
+      }
+      return { ...state, cardSets };
+    });
     /* A review changes only the schedule, which the markdown copy doesn't show. */
     if (change.op !== "review") await mirrorVault(book, ...dirs());
-    else noteEvidence(evidenceOf(book.id, saved));
-    return Response.json({ cardSets: saved.cardSets });
+    else if (applied) noteEvidence(evidenceOf(book.id, saved));
+    return Response.json(change.op === "review" ? { cardSets: saved.cardSets, applied } : { cardSets: saved.cardSets });
   });
 
 export const PATCH = handle("PATCH");

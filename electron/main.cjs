@@ -307,7 +307,15 @@ const stopLeftoverServer = async () => {
     return false;
   }
   const { pid } = parsePidFile(content);
-  if (!Number.isInteger(pid) || pid <= 1) return false;
+  if (!Number.isInteger(pid) || pid <= 1) {
+    fs.rmSync(pidPath, { force: true });
+    try {
+      fs.appendFileSync(logPath, "Leftover server check: invalid pid in server.pid; removed.\n");
+    } catch {
+      // The log is only a note. Go on without it.
+    }
+    return false;
+  }
   // A pid can be reused by another program. Stop it only when it is our server: see isLeftoverServer.
   // A running Next server renames itself to "next-server (v...)", so its argv is not visible in ps (measured).
   // So we also check its working directory, which is the folder of server.js.

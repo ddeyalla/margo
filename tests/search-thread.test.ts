@@ -164,4 +164,24 @@ describe("extractInThread", () => {
       vi.useRealTimers();
     }
   });
+
+  it("ignores a secondary error emitted while a failed worker terminates", async () => {
+    const worker = new FakeWorker();
+    worker.terminate = async () => {
+      worker.terminated += 1;
+      worker.emit("error", new Error("secondary error during terminate"));
+      return 0;
+    };
+    setWorkerFactoryForTests(() => {
+      queueMicrotask(() => {
+        worker.emit("online");
+        worker.emit("error", new Error("first error"));
+      });
+      return worker;
+    });
+    const { extractInThread } = await import("@/lib/server/search/extract-thread");
+    const error = await extractInThread("/x.epub", "epub", { size: 1, mtimeMs: 1 }).catch((e) => e);
+    expect(error.message).toBe("first error");
+    expect(worker.terminated).toBe(1);
+  });
 });
