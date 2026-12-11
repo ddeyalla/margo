@@ -21,6 +21,8 @@ export const openFailure = (format: BookFormat, error: unknown): OpenFailure => 
           ? "This file doesn't look like a working PDF. It may be damaged or only partly downloaded."
           : format === "epub"
             ? "This EPUB could not be read. It may be damaged, or locked with DRM."
-            : "This PDF could not be read. It may be damaged.";
+            : format === "md"
+              ? "This Markdown resource could not be read. It may be missing or damaged."
+              : "This PDF could not be read. It may be damaged.";
   return { message, detail };
 };

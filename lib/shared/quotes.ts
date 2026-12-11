@@ -12,7 +12,13 @@ export const firstQuoteNumber = (messages: readonly ChatMessage[], index: number
 
 /** Whether two anchors mark the same passage. */
 export const sameAnchor = (a: Anchor, b: Anchor): boolean =>
-  a.kind === "epub" ? b.kind === "epub" && a.cfi === b.cfi : b.kind === "pdf" && a.page === b.page && a.start === b.start && a.end === b.end;
+  a.kind === "epub"
+    ? b.kind === "epub" && a.cfi === b.cfi
+    : a.kind === "pdf"
+      ? b.kind === "pdf" && a.page === b.page && a.start === b.start && a.end === b.end
+      : a.kind === "md"
+        ? b.kind === "md" && a.block === b.block && a.start === b.start && a.end === b.end
+        : b.kind === "video" && a.startSec === b.startSec && a.endSec === b.endSec;
 
 /** What the reader's message says when they send quoted passages with no words. */
 export const quoteMessage = (count: number) => (count === 1 ? "Explain this passage." : "Explain these passages.");

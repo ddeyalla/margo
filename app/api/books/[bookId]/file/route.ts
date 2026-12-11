@@ -2,7 +2,7 @@ import { open } from "node:fs/promises";
 import type { NextRequest } from "next/server";
 import { withBook } from "@/lib/server/with-book";
 
-const CONTENT_TYPES = { epub: "application/epub+zip", pdf: "application/pdf" } as const;
+const CONTENT_TYPES = { epub: "application/epub+zip", pdf: "application/pdf", md: "text/markdown; charset=utf-8" } as const;
 
 type ByteRange = { start: number; end: number };
 

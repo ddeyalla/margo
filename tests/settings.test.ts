@@ -130,13 +130,15 @@ describe("folder settings", () => {
     expect(await readSettings()).toMatchObject({ booksDir: null, notesDir: null });
   });
 
-  it("saves both folders and clears the notes folder with null", async () => {
+  it("saves both folders and clears either folder with null", async () => {
     const notes = path.join(dir, "notes");
     await mkdir(notes);
     expect((await patch({ booksDir: books, notesDir: notes })).status).toBe(200);
     expect(await readSettings()).toMatchObject({ booksDir: books, notesDir: notes });
     expect((await patch({ notesDir: null })).status).toBe(200);
     expect(await readSettings()).toMatchObject({ booksDir: books, notesDir: null });
+    expect((await patch({ booksDir: null })).status).toBe(200);
+    expect(await readSettings()).toMatchObject({ booksDir: null, notesDir: null });
   });
 
   it("rejects a folder that is relative, missing, a file or the wrong type, and saves nothing", async () => {
@@ -146,7 +148,7 @@ describe("folder settings", () => {
       { booksDir: "books" },
       { booksDir: path.join(dir, "missing") },
       { booksDir: file },
-      { booksDir: null },
+      { booksDir: "" },
       { booksDir: 4 },
       { notesDir: "" },
       { notesDir: file },

@@ -1,18 +1,18 @@
 import { Suspense } from "react";
 import { connection } from "next/server";
 import Link from "next/link";
-import { BookOpen, FolderX, NotebookPen } from "lucide-react";
+import { BookOpen, ChevronDown, FolderX, NotebookPen } from "lucide-react";
 import type { Shelf, ShelfBook } from "@/components/library/BookList";
 import { LibraryBooks, LibraryViewToggle } from "@/components/library/LibraryView";
 import { HomeCourses } from "@/components/courses/HomeCourses";
+import { StartLearningBox } from "@/components/courses/StartLearningBox";
 import { TodayCard } from "@/components/courses/TodayCard";
-import { FolderForm } from "@/components/library/FolderForm";
 import { LibrarySettings } from "@/components/library/LibrarySettings";
 import { MissingBooks } from "@/components/library/MissingBooks";
 import { RefreshOnReturn } from "@/components/library/RefreshOnReturn";
 import { LibrarySearch } from "@/components/search/LibrarySearch";
 import { EmptyState } from "@/components/ui";
-import { BooksFolderMissing, getFolders } from "@/lib/server/config";
+import { getFolders } from "@/lib/server/config";
 import { libraryProblem, readLibrary, type ScannedLibrary } from "@/lib/server/library";
 import { readSettings } from "@/lib/server/settings";
 import { listMissing, type MissingBooks as Missing } from "@/lib/server/missing-books";
@@ -22,38 +22,75 @@ const RECENT_LIMIT = 4;
 
 const plural = (count: number, noun: string) => `${count} ${noun}${count === 1 ? "" : "s"}`;
 
-async function Library() {
+async function HomeHeader() {
   await connection();
+  const { books, notes } = getFolders();
+  return (
+    <header className="mb-10 flex flex-wrap items-center gap-3">
+      <h1 className="text-display text-paper">Margo</h1>
+      <div className="ml-auto flex items-center gap-2">
+        <LibrarySearch />
+        <Link
+          href="/notes"
+          className="inline-flex h-7 items-center gap-1.5 rounded-sm bg-panel-raised px-2.5 text-label font-medium text-paper shadow-chip hover:bg-panel-hover"
+        >
+          <NotebookPen aria-hidden className="size-3.5" />
+          Notes
+        </Link>
+        <LibrarySettings books={books} notes={notes} />
+      </div>
+    </header>
+  );
+}
+
+function HomeHeaderSkeleton() {
+  return (
+    <header className="mb-10 flex flex-wrap items-center gap-3">
+      <h1 className="text-display text-paper">Margo</h1>
+    </header>
+  );
+}
+
+async function ResourcesShelf() {
+  await connection();
+  const { books: booksFolder } = getFolders();
   let library: ScannedLibrary;
   try {
     library = await readLibrary();
   } catch (error) {
-    if (error instanceof BooksFolderMissing) return <FolderSetup />;
     return (
-      <>
-        <Heading settings={librarySettings()} />
-        <EmptyState icon={<FolderX />} title="Your library is not set up yet" body={libraryProblem(error)} />
-      </>
+      <section aria-labelledby="resources-heading" className="mt-4">
+        <h2 id="resources-heading" className="mb-4 text-section text-fog">
+          Resources
+        </h2>
+        <EmptyState icon={<FolderX />} title="Could not read your books folder" body={libraryProblem(error)} />
+      </section>
     );
   }
   const { books } = library;
   const { libraryView } = await readSettings().catch(() => ({ libraryView: "shelf" as const }));
+
   if (!books.length) {
     return (
-      <>
-        <Heading settings={librarySettings()} />
-        <EmptyState
-          icon={<BookOpen />}
-          title="No books yet"
-          body="Add EPUB or PDF files to your books folder, in any subfolders you like, then reload."
-        />
-      </>
+      <section aria-labelledby="resources-heading" className="mt-4 flex flex-col gap-3">
+        <h2 id="resources-heading" className="text-section text-fog">
+          Resources
+        </h2>
+        <div className="flex items-center gap-3 rounded-xl border border-dashed border-line-strong px-4 py-3 text-label text-dim">
+          <BookOpen aria-hidden className="size-4 shrink-0 text-dim" />
+          <span>
+            {booksFolder.path
+              ? "No books or saved snapshots yet. Add EPUB or PDF files to your books folder, or start a course above."
+              : "No saved snapshots yet. Courses store verified sources here automatically, or you can connect an optional EPUB and PDF books folder in Settings."}
+          </span>
+        </div>
+      </section>
     );
   }
 
   const entries = await Promise.all(
     books.map(async (book) => {
-      /* One unreadable state file shows that book from its file name, without progress, rather than failing the whole library. */
+      /* One unreadable state file shows that resource from its file name, without progress, rather than failing the shelf. */
       const [state, updatedAt] = await Promise.all([
         readBookState(book.id).catch(() => null),
         bookStateUpdatedAt(book.id),
@@ -70,7 +107,7 @@ async function Library() {
       return { folder: book.folder, shelfBook, readAt: state?.position ? updatedAt : null };
     }),
   );
-  /* The list of missing books is a way back to lost data, never a reason the library fails to show. */
+  /* The list of missing books is a way back to lost data, never a reason the shelf fails to show. */
   const { missing, candidates } = await listMissing(library).catch((error: unknown): Missing => {
     console.warn("Could not list missing books:", error);
     return { missing: [], candidates: [] };
@@ -92,83 +129,37 @@ async function Library() {
     .map((entry) => entry.shelfBook);
 
   return (
-    <>
-      <Heading settings={librarySettings()} search={<LibrarySearch />} view={<LibraryViewToggle saved={libraryView} />}>
-        {plural(books.length, "book")} in {plural(shelves.size, "folder")}
-      </Heading>
+    <details open className="group/resources mt-4">
+      <summary className="mb-6 flex cursor-pointer list-none flex-wrap items-center gap-x-3 gap-y-2 select-none [&::-webkit-details-marker]:hidden">
+        <ChevronDown
+          aria-hidden
+          className="size-4 text-dim transition-transform duration-[var(--duration-fast)] group-not-open/resources:-rotate-90"
+        />
+        <h2 className="text-section text-fog">Resources</h2>
+        <span className="text-label text-dim tabular-nums">
+          {plural(books.length, "resource")} in {plural(shelves.size, "folder")}
+        </span>
+      </summary>
+      <div className="mb-6 flex justify-end">
+        <LibraryViewToggle saved={libraryView} />
+      </div>
       <LibraryBooks saved={libraryView} shelves={sorted} recent={recent} />
       {missing.length ? (
         <div className="mt-12">
           <MissingBooks books={missing} candidates={candidates} />
         </div>
       ) : null}
-    </>
-  );
-}
-
-/** The app's colours and the folders already chosen, behind one button. */
-function librarySettings() {
-  const { books, notes } = getFolders();
-  return <LibrarySettings books={books} notes={notes} />;
-}
-
-/** Shown until a books folder is set, in .env.local or in the app. */
-function FolderSetup() {
-  const { books, notes } = getFolders();
-  return (
-    <>
-      <Heading />
-      <EmptyState icon={<FolderX />} title="Choose your books folder" body="Pick the folder that holds your EPUB and PDF books.">
-        <div className="mt-3 flex w-full justify-center">
-          <FolderForm books={books} notes={notes} />
-        </div>
-      </EmptyState>
-    </>
-  );
-}
-
-function Heading({
-  children,
-  settings,
-  search,
-  view,
-}: {
-  children?: React.ReactNode;
-  settings?: React.ReactNode;
-  search?: React.ReactNode;
-  view?: React.ReactNode;
-}) {
-  return (
-    <div className="mb-8 flex flex-wrap items-center gap-x-3 gap-y-2">
-      <h1 className="text-display text-paper">Library</h1>
-      {children ? <span className="mt-1.5 text-label text-dim tabular-nums">{children}</span> : null}
-      <div className="ml-auto flex items-center gap-2">
-        {search}
-        <Link href="/notes" className="inline-flex h-7 items-center gap-1.5 rounded-sm bg-panel-raised px-2.5 text-label font-medium text-paper shadow-chip hover:bg-panel-hover">
-          <NotebookPen aria-hidden className="size-3.5" />
-          Notes
-        </Link>
-        {view}
-        {settings}
-      </div>
-    </div>
+    </details>
   );
 }
 
 /* Neutral rows rather than either view's look, so loading doesn't flash a grid before a shelf or the other way round. */
-function LibrarySkeleton() {
+function ResourcesSkeleton() {
   return (
-    <>
-      <Heading />
-      <div aria-hidden className="flex flex-col gap-10">
-        {Array.from({ length: 3 }, (_, index) => (
-          <div key={index} className="flex flex-col gap-4">
-            <div className="h-3 w-40 animate-pulse rounded-xs bg-tint" />
-            <div className="h-56 animate-pulse rounded-lg bg-tint" />
-          </div>
-        ))}
-      </div>
-    </>
+    <div aria-hidden className="mt-4 flex flex-col gap-6">
+      <div className="h-4 w-32 animate-pulse rounded-xs bg-tint" />
+      <div className="h-56 animate-pulse rounded-lg bg-tint" />
+    </div>
   );
 }
 
@@ -177,14 +168,18 @@ export default function Home() {
     <div className="min-h-full bg-ink">
       <main className="mx-auto w-full max-w-[1180px] px-6 pb-24 pt-14">
         <RefreshOnReturn />
+        <Suspense fallback={<HomeHeaderSkeleton />}>
+          <HomeHeader />
+        </Suspense>
         <Suspense fallback={null}>
           <TodayCard />
         </Suspense>
+        <StartLearningBox />
         <Suspense fallback={null}>
           <HomeCourses />
         </Suspense>
-        <Suspense fallback={<LibrarySkeleton />}>
-          <Library />
+        <Suspense fallback={<ResourcesSkeleton />}>
+          <ResourcesShelf />
         </Suspense>
       </main>
     </div>

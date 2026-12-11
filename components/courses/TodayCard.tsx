@@ -70,8 +70,9 @@ export async function TodayCard() {
     }),
   ]);
   if (!today) return null;
-  const { headline, action } = nextStep(today);
   const { start, current, streak } = today;
+  if (!start && !current && !suggestions.length && !today.minutesToday && !streak.current) return null;
+  const { headline, action } = nextStep(today);
   const keepReading = start && start.kind !== "read" && current && current.minutesLeft !== 0 ? current : null;
 
   const facts = [

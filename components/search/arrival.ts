@@ -16,8 +16,28 @@ const parse = (raw: string, format: BookFormat): Anchor | null => {
     return null;
   }
   const anchor = value as Partial<Record<string, unknown>> | null;
-  if (!anchor || anchor.kind !== format) return null;
+  if (!anchor) return null;
+  if (format === "md" && anchor.kind === "video") {
+    return typeof anchor.startSec === "number" &&
+      Number.isFinite(anchor.startSec) &&
+      anchor.startSec >= 0 &&
+      typeof anchor.endSec === "number" &&
+      Number.isFinite(anchor.endSec) &&
+      anchor.endSec >= anchor.startSec
+      ? { kind: "video", startSec: anchor.startSec, endSec: anchor.endSec }
+      : null;
+  }
+  if (anchor.kind !== format) return null;
   if (anchor.kind === "epub") return typeof anchor.cfi === "string" && anchor.cfi.startsWith("epubcfi(") ? { kind: "epub", cfi: anchor.cfi } : null;
+  if (anchor.kind === "md") {
+    return (anchor.heading === null || anchor.heading === undefined || typeof anchor.heading === "string") &&
+      isCount(anchor.block) &&
+      isCount(anchor.start) &&
+      isCount(anchor.end) &&
+      anchor.start <= anchor.end
+      ? { kind: "md", heading: typeof anchor.heading === "string" && anchor.heading.trim() ? anchor.heading.trim() : null, block: anchor.block, start: anchor.start, end: anchor.end }
+      : null;
+  }
   return isCount(anchor.page) && anchor.page >= 1 && isCount(anchor.start) && isCount(anchor.end) && anchor.start <= anchor.end
     ? { kind: "pdf", page: anchor.page, start: anchor.start, end: anchor.end }
     : null;

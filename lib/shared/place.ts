@@ -6,6 +6,7 @@ import type { Anchor, Position } from "./types";
  * by chapter.
  */
 export const placeLabel = (chapterTitle: string | null, place: Anchor | Position): string | null => {
+  if (place.kind === "md") return chapterTitle ?? ("heading" in place ? place.heading : null);
   if (place.kind !== "pdf") return chapterTitle;
   const page = `p. ${place.page}`;
   if (!chapterTitle) return page;
@@ -15,4 +16,8 @@ export const placeLabel = (chapterTitle: string | null, place: Anchor | Position
 
 /** A reading position as an anchor to jump back to. A PDF anchor marks the top of the page. */
 export const anchorAt = (position: Position): Anchor =>
-  position.kind === "epub" ? { kind: "epub", cfi: position.cfi } : { kind: "pdf", page: position.page, start: 0, end: 0 };
+  position.kind === "epub"
+    ? { kind: "epub", cfi: position.cfi }
+    : position.kind === "pdf"
+      ? { kind: "pdf", page: position.page, start: 0, end: 0 }
+      : { kind: "md", heading: null, block: position.block, start: 0, end: 0 };

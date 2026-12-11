@@ -2,17 +2,23 @@ import { compareCfi } from "./cfi";
 import { parseTags } from "./tags";
 import type { Anchor, Annotations, Highlight, Note } from "./types";
 
-/** Reading order: page then character for a PDF, CFI order for an EPUB. */
+/** Reading order: page then character for a PDF, CFI order for an EPUB, block then character for Markdown. */
 export const compareAnchors = (a: Anchor, b: Anchor): number => {
   if (a.kind === "pdf" && b.kind === "pdf") return a.page - b.page || a.start - b.start;
   if (a.kind === "epub" && b.kind === "epub") return compareCfi(a.cfi, b.cfi);
+  if (a.kind === "md" && b.kind === "md") return a.block - b.block || a.start - b.start;
+  if (a.kind === "video" && b.kind === "video") return a.startSec - b.startSec || a.endSec - b.endSec;
   return 0;
 };
 
 export const sameAnchor = (a: Anchor, b: Anchor): boolean =>
   a.kind === "pdf" && b.kind === "pdf"
     ? a.page === b.page && a.start === b.start && a.end === b.end
-    : a.kind === "epub" && b.kind === "epub" && a.cfi === b.cfi;
+    : a.kind === "epub" && b.kind === "epub"
+      ? a.cfi === b.cfi
+      : a.kind === "md" && b.kind === "md"
+        ? a.block === b.block && a.start === b.start && a.end === b.end
+        : a.kind === "video" && b.kind === "video" && a.startSec === b.startSec && a.endSec === b.endSec;
 
 export interface Placed {
   anchor: Anchor;

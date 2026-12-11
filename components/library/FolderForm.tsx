@@ -141,7 +141,7 @@ export function FolderForm({ books, notes, onDone }: { books: FolderValue; notes
     setSaving(true);
     setError(null);
     const message = await saveFolders({
-      ...(books.fromEnv ? {} : { booksDir: booksPath.trim() }),
+      ...(books.fromEnv ? {} : { booksDir: booksPath.trim() || null }),
       ...(notes.fromEnv ? {} : { notesDir: notesPath.trim() || null }),
     });
     setSaving(false);
@@ -162,8 +162,9 @@ export function FolderForm({ books, notes, onDone }: { books: FolderValue; notes
       }}
     >
       <FolderField
-        label="Books folder"
+        label="Books folder (optional)"
         kind="books"
+        optional
         onNoPicker={() => setHasPicker(false)}
         onError={setError}
         hint="EPUB and PDF files, in any subfolders. The app never changes them."
@@ -192,7 +193,7 @@ export function FolderForm({ books, notes, onDone }: { books: FolderValue; notes
         </p>
       ) : null}
       <div className="flex gap-2">
-        <Button type="submit" variant="primary" disabled={saving || (!books.fromEnv && !booksPath.trim())}>
+        <Button type="submit" variant="primary" disabled={saving}>
           {saving ? "Saving…" : "Save"}
         </Button>
         {onDone ? (

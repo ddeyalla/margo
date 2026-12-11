@@ -2,6 +2,7 @@
 
 import { useEffect, useEffectEvent, useLayoutEffect, useRef, type ComponentType } from "react";
 import type { EpubReader } from "@/components/reader/EpubReader";
+import type { MarkdownReader } from "@/components/reader/MarkdownReader";
 import type { OpenFailure } from "@/components/reader/errors";
 import type { ReaderProps } from "@/components/reader/types";
 import { createLoader, useLoader, type Loader } from "@/components/ui/lazyLoad";
@@ -12,6 +13,7 @@ import { createLoader, useLoader, type Loader } from "@/components/ui/lazyLoad";
 
 export const epubLoader = createLoader(() => import("@/components/reader/EpubReader").then((m) => m.EpubReader));
 export const pdfLoader = createLoader(() => import("@/components/reader/PdfReader").then((m) => m.PdfReader));
+export const mdLoader = createLoader(() => import("@/components/reader/MarkdownReader").then((m) => m.MarkdownReader));
 
 const LOAD_FAILED = (error: unknown): OpenFailure => ({
   message: "The reader could not load. Check your connection, then open the book again.",
@@ -45,3 +47,4 @@ export function lazyReader<P extends ReaderProps>(loader: Loader<ComponentType<P
 
 export const LazyEpubReader = lazyReader<React.ComponentProps<typeof EpubReader>>(epubLoader);
 export const LazyPdfReader = lazyReader<ReaderProps>(pdfLoader);
+export const LazyMarkdownReader = lazyReader<React.ComponentProps<typeof MarkdownReader>>(mdLoader);

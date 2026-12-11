@@ -13,7 +13,12 @@ const MAX_RETRIES = 5;
 
 /* A PDF reopens a hair off where it was saved, because page heights are measured again; that is still the same place. */
 const samePosition = (a: Position, b: Position | null): boolean =>
-  b !== null && (a.kind === "epub" ? b.kind === "epub" && a.cfi === b.cfi : b.kind === "pdf" && a.page === b.page && Math.abs(a.offset - b.offset) < 0.01);
+  b !== null &&
+  (a.kind === "epub"
+    ? b.kind === "epub" && a.cfi === b.cfi
+    : a.kind === "pdf"
+      ? b.kind === "pdf" && a.page === b.page && Math.abs(a.offset - b.offset) < 0.01
+      : b.kind === "md" && a.block === b.block && Math.abs(a.offset - b.offset) < 0.01);
 
 /**
  * Returns `save`, which records the reading position and writes it after scrolling settles and when the page hides, and `flush`, which writes a pending one now.

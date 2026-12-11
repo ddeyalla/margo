@@ -17,7 +17,7 @@ import type {
 } from "@/lib/shared/types";
 import { getConfig } from "../config";
 import { BOOK_ID_PATTERN, type IndexEntry } from "../library-index";
-import { recentLibrary } from "../library";
+import { recentLibrary, resolveBookPath } from "../library";
 import {
   readBookState,
   savedFiles,
@@ -237,7 +237,7 @@ const readyText = async (
  * not replace the index of a newer one. Returns the index file's modified time, or null when it was not written.
  */
 const store = async (
-  root: string,
+  root: string | null,
   dataDir: string,
   id: BookId,
   stored: StoredText,
@@ -272,7 +272,7 @@ interface Extracted {
  */
 const extractOnce = (
   library: Library,
-  root: string,
+  root: string | null,
   dataDir: string,
   id: BookId,
   book: LibraryBook,
@@ -282,8 +282,10 @@ const extractOnce = (
   const running = library.extracting.get(id);
   if (running?.key === key) return running.promise;
   const promise: Promise<Extracted> = (async () => {
+    const absPath = resolveBookPath(book, root, dataDir);
+    if (!absPath) throw new Error(`Cannot resolve path for ${book.relPath}.`);
     const stored = await extractInThread(
-      path.resolve(/*turbopackIgnore: true*/ root, book.relPath),
+      absPath,
       book.format,
       fingerprint,
     );
@@ -308,7 +310,7 @@ const extractOnce = (
 
 const build = async (
   library: Library,
-  root: string,
+  root: string | null,
   dataDir: string,
   id: BookId,
   wanted: Wanted,
@@ -380,7 +382,7 @@ const pending = (library: Library): [BookId, Wanted][] =>
  */
 const runBuilder = (
   library: Library,
-  root: string,
+  root: string | null,
   dataDir: string,
 ): Promise<void> => {
   if (library.run) return library.run;
@@ -461,20 +463,27 @@ export const searchLibrary = async (
   {
     root = getConfig().booksDir,
     dataDir = getConfig().dataDir,
-  }: { root?: string; dataDir?: string } = {},
+  }: { root?: string | null; dataDir?: string } = {},
 ): Promise<SearchResults & { building: Promise<void> | null }> => {
   const scan = await recentLibrary(root, dataDir);
   const library = libraryFor(dataDir);
   library.known = new Set(Object.keys(scan.index) as BookId[]);
   library.wanted = new Map(
-    scan.books.map((book) => [
-      book.id,
-      {
-        book,
-        absPath: path.resolve(/*turbopackIgnore: true*/ root, book.relPath),
-        fingerprint: fingerprintOf(scan.index[book.id]),
-      },
-    ]),
+    scan.books.flatMap((book) => {
+      const absPath = resolveBookPath(book, root, dataDir);
+      const entry = scan.index[book.id];
+      if (!absPath || !entry) return [];
+      return [
+        [
+          book.id,
+          {
+            book,
+            absPath,
+            fingerprint: fingerprintOf(entry),
+          },
+        ] as [BookId, Wanted],
+      ];
+    }),
   );
 
   const titles = new Map<BookId, string>();
@@ -542,7 +551,7 @@ export const bookText = async (
     extract,
     root = getConfig().booksDir,
     dataDir = getConfig().dataDir,
-  }: { extract: boolean; root?: string; dataDir?: string },
+  }: { extract: boolean; root?: string | null; dataDir?: string },
 ): Promise<BookText | null> => {
   const scan = await recentLibrary(root, dataDir);
   const book = scan.books.find((candidate) => candidate.id === id);

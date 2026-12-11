@@ -1135,6 +1135,45 @@ deeper opens over the visible book, the console stays clear of the `documentElem
 while it opens, the window is resized and it closes, Esc returns to the same page, a
 half-typed answer is there on reopening, and a chapter test runs in the same modal.
 
+## Phase 32 — Topic-first learning and Markdown resources (Wedge A) · L
+
+Margo blocked new Learners when no `booksDir` existed and treated local `.epub` and `.pdf` files
+as the only study sources (`measured`). Wedge A turns Margo into a topic-first learning app with
+optional local Books, verified `.md` Snapshots and Units, pre-generated jargon Glances, and
+inline Citation Cards. Full specification: `docs/plans/wedge-a-resource-course-spec.md`.
+
+- [ ] **Slice A1 — Simplified Home, `.md` Resource reader and hover cards.** Make `booksDir`
+      optional. Put `Today`, a topic/URL box and active Courses at the top of Home, with local
+      Books and saved `.md` Resources in a lower shelf. Render `.md` Units and Snapshots in the
+      unified `/book/[bookId]` workspace with block anchors, dotted-underline pre-generated
+      Glances (`Option` + hover, predict-first on `core` concepts) and Citation Cards (`Control`
+      + hover to preview the exact source quote, click to open the external URL or local
+      Resource).
+- [ ] **Slice A2 — Deterministic 4-path scraper and AST anti-cut-off gate.** Extract raw `.md`,
+      arXiv HTML, static web HTML and transcript fallbacks into `DATA_DIR/resources/<id>/source.md`
+      with local `assets/`, Remark AST cut-off validation, BM25 search indexing and an MCP
+      `import_resource` tool.
+- [ ] **Slice A3 — Structured intake, Unit-1-first Pareto compiler and Earned Cards.** Replace
+      open-ended `/plan` setup with a 1-card intake (Goal, Depth + optional 60-second Pre-Check,
+      Duration, Sources). Validate sources before showing the outline. Compile Unit 1 first in
+      parallel with `verifyItem`, pre-generated Glances and pre-written checks. Add one
+      top-of-unit Prediction Prompt, a Coverage Strip and Earned-Only FSRS cards.
+- [ ] **Slice A4 — Value-triaged review queue and `"What Changed?"` freshness loop.** Rank
+      `misconception` items and active-Course near-threshold items first in `reviewQueue()`, run
+      due Earned Cards as a short warm-up before Unit 2+, and queue a `"What Changed?"` card when
+      a newer Snapshot supersedes a `held` Ledger item.
+
+## Phase 33 — Evidence-aligned gamification · M
+
+Reward verified mental models from the Ledger, never passive scrolling or card volume (`inferred`).
+
+- [ ] **Unit mastery pips and coverage ring.** Tie completion marks strictly to verified checks
+      (`held` vs. `shaky`), building on Course progress pips and streak rest tokens.
+- [ ] **Calibration milestones ("Sharp Eye").** Reward well-calibrated confidence on checks (high
+      confidence when right, honest low confidence when guessing, zero penalty for honest gaps).
+- [ ] **Misconception buster and boss check.** Mark when a Learner overturns a `confidently wrong`
+      item on a delayed retest or finds the planted flaw in an end-of-course challenge.
+
 ## Open: where the books come from
 
 To discuss before building. The roadmap names the books; getting them is a separate

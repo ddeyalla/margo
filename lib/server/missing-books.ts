@@ -3,7 +3,7 @@ import path from "node:path";
 import type { RelinkCandidate } from "@/lib/shared/relink";
 import type { BookFormat, BookId, BookState, MissingBook } from "@/lib/shared/types";
 import { attachmentsDir } from "./attachments";
-import { ConfigError, getConfig } from "./config";
+import { ConfigError, getConfig, requireBooksDir } from "./config";
 import { coverFiles, dropCover } from "./covers";
 import { changeLibrary, FORMATS, libraryProblem, type ScannedLibrary } from "./library";
 import { LibraryIndexError, type LibraryIndex } from "./library-index";
@@ -27,7 +27,7 @@ export class MissingBookError extends Error {
  * an empty or unmounted books folder would otherwise make every book look gone and offer its data to Forget.
  */
 export const missingIds = ({ books, index, saved }: ScannedLibrary): BookId[] => {
-  if (books.length === 0) return [];
+  if (!books.some((book) => book.format !== "md")) return [];
   const present = new Set(books.map((book) => book.id));
   return [...saved].filter((id) => {
     if (present.has(id)) return false;
@@ -39,7 +39,7 @@ export const missingIds = ({ books, index, saved }: ScannedLibrary): BookId[] =>
 /** The books in the folder with nothing saved under their own ids, the only ones that can take a missing book's place. */
 export const relinkCandidates = ({ books, saved }: ScannedLibrary): RelinkCandidate[] =>
   books
-    .filter((book) => !saved.has(book.id))
+    .filter((book) => book.format !== "md" && !saved.has(book.id))
     .map((book) => ({ id: book.id, title: book.fileTitle, relPath: book.relPath, format: book.format, sizeBytes: book.sizeBytes }));
 
 /** Where a missing book was last seen: its index entry, else the path its state recorded. */
@@ -93,7 +93,7 @@ const assertMissing = (scan: ScannedLibrary, id: BookId) => {
   if (!missingIds(scan).includes(id)) throw new MissingBookError("not_missing", "There is no missing book with that id.");
 };
 
-const FORMAT_NAMES: Record<BookFormat, string> = { epub: "an EPUB", pdf: "a PDF" };
+const FORMAT_NAMES: Record<BookFormat, string> = { epub: "an EPUB", pdf: "a PDF", md: "a Markdown resource" };
 
 /**
  * Gives the file the scan now calls `newId` the id `oldId`, so the missing book's saved data opens with that
@@ -104,12 +104,18 @@ const FORMAT_NAMES: Record<BookFormat, string> = { epub: "an EPUB", pdf: "a PDF"
 export const rebind = (
   oldId: BookId,
   newId: BookId,
-  root: string = getConfig().booksDir,
+  root: string | null = getConfig().booksDir,
   dataDir: string = getConfig().dataDir,
 ): Promise<void> => {
   if (oldId === newId) return Promise.reject(new MissingBookError("same_book", "A book can't be relinked to itself."));
+  let booksRoot: string;
+  try {
+    booksRoot = requireBooksDir(root);
+  } catch (error) {
+    return Promise.reject(error);
+  }
   return changeLibrary(
-    root,
+    booksRoot,
     dataDir,
     async (scan) => {
       const target = scan.books.find((book) => book.id === newId);
@@ -186,9 +192,15 @@ const moveToForgotten = async (id: BookId, dataDir: string) => {
  * folder in the data folder, then drops its index entry. Notes in the notes folder are the reader's files and
  * stay. It runs inside the index's queue, so no relink can bind a file to this id while its data moves.
  */
-export const forget = (id: BookId, root: string = getConfig().booksDir, dataDir: string = getConfig().dataDir): Promise<void> =>
-  changeLibrary(
-    root,
+export const forget = (id: BookId, root: string | null = getConfig().booksDir, dataDir: string = getConfig().dataDir): Promise<void> => {
+  let booksRoot: string;
+  try {
+    booksRoot = requireBooksDir(root);
+  } catch (error) {
+    return Promise.reject(error);
+  }
+  return changeLibrary(
+    booksRoot,
     dataDir,
     async (scan) => {
       assertMissing(scan, id);
@@ -207,6 +219,7 @@ export const forget = (id: BookId, root: string = getConfig().booksDir, dataDir:
     },
     [id],
   );
+};
 
 const STATUS: Record<MissingBookProblem, number> = {
   same_book: 400,

@@ -1,6 +1,6 @@
 import Link from "next/link";
 import { connection } from "next/server";
-import { ArrowRight, ChevronRight, Plus } from "lucide-react";
+import { ChevronRight, Plus } from "lucide-react";
 import clsx from "clsx";
 import { masteryOf, passedSteps } from "@/lib/server/courses/progress";
 import { readCourses } from "@/lib/server/courses/store";
@@ -38,6 +38,7 @@ export async function HomeCourses() {
     return { courses: [] as Course[] };
   });
   const rows = await Promise.all(courses.map(async (course) => ({ course, mastery: await masteryOf(course, now), ...(await progressOf(course)) })));
+  if (!rows.length) return null;
 
   return (
     <section aria-labelledby="courses" className="mb-12 flex flex-col gap-3">
@@ -50,45 +51,35 @@ export async function HomeCourses() {
           New course
         </Link>
       </div>
-      {rows.length ? (
-        <ul className="flex flex-col gap-1.5">
-          {rows.map(({ course, mastery, units, next }) => {
-            const current = units.findIndex((unit) => unit !== "done");
-            return (
-              <li key={course.id}>
-                <Link
-                  href={`/course/${course.id}`}
-                  className="press group flex items-center gap-4 rounded-xl bg-panel px-4 py-3 shadow-canvas hover:bg-panel-hover"
-                >
-                  <div className="flex min-w-0 flex-1 flex-col gap-0.5">
-                    <span className="truncate text-callout font-medium text-paper">{course.name}</span>
-                    <span className="truncate text-label tabular-nums text-dim">
-                      {next ? `Next: ${next.chapter}` : "Every chapter passed"} · {masteryLine(mastery)}
-                    </span>
-                  </div>
-                  <span aria-hidden className="hidden items-center gap-1 sm:flex">
-                    {units.map((unit, index) => (
-                      <span key={index} className={clsx("h-1 w-3.5 rounded-full", PIP[unit])} />
-                    ))}
+      <ul className="flex flex-col gap-1.5">
+        {rows.map(({ course, mastery, units, next }) => {
+          const current = units.findIndex((unit) => unit !== "done");
+          return (
+            <li key={course.id}>
+              <Link
+                href={`/course/${course.id}`}
+                className="press group flex items-center gap-4 rounded-xl bg-panel px-4 py-3 shadow-canvas hover:bg-panel-hover"
+              >
+                <div className="flex min-w-0 flex-1 flex-col gap-0.5">
+                  <span className="truncate text-callout font-medium text-paper">{course.name}</span>
+                  <span className="truncate text-label tabular-nums text-dim">
+                    {next ? `Next: ${next.chapter}` : "Every chapter passed"} · {masteryLine(mastery)}
                   </span>
-                  <span className="shrink-0 text-label tabular-nums text-dim">
-                    {current === -1 ? "Done" : `Unit ${current + 1} of ${units.length}`}
-                  </span>
-                  <ChevronRight aria-hidden className="size-4 shrink-0 text-dim transition-transform duration-[var(--duration-fast)] ease-out group-hover:translate-x-0.5" />
-                </Link>
-              </li>
-            );
-          })}
-        </ul>
-      ) : (
-        <Link
-          href="/plan"
-          className="press group flex items-center justify-between gap-4 rounded-xl border border-dashed border-line-strong px-4 py-3 text-body text-dim hover:border-fog hover:text-paper"
-        >
-          Say what you want to learn, and the tutor plans a course from your books.
-          <ArrowRight aria-hidden className="size-4 shrink-0 transition-transform duration-[var(--duration-fast)] ease-out group-hover:translate-x-0.5" />
-        </Link>
-      )}
+                </div>
+                <span aria-hidden className="hidden items-center gap-1 sm:flex">
+                  {units.map((unit, index) => (
+                    <span key={index} className={clsx("h-1 w-3.5 rounded-full", PIP[unit])} />
+                  ))}
+                </span>
+                <span className="shrink-0 text-label tabular-nums text-dim">
+                  {current === -1 ? "Done" : `Unit ${current + 1} of ${units.length}`}
+                </span>
+                <ChevronRight aria-hidden className="size-4 shrink-0 text-dim transition-transform duration-[var(--duration-fast)] ease-out group-hover:translate-x-0.5" />
+              </Link>
+            </li>
+          );
+        })}
+      </ul>
     </section>
   );
 }

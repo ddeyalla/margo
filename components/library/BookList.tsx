@@ -47,7 +47,7 @@ function Progress({ book }: { book: ShelfBook }) {
   if (book.progress === null) {
     return (
       <p className="text-label text-dim tabular-nums">
-        {book.format === "epub" ? "EPUB" : "PDF"} · {formatSize(book.sizeBytes)}
+        {book.format === "epub" ? "EPUB" : book.format === "pdf" ? "PDF" : "MD"} · {formatSize(book.sizeBytes)}
       </p>
     );
   }

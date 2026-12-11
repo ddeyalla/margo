@@ -5,8 +5,11 @@ import type { OpenFailure } from "./errors";
 /** Where the selection sits on screen, in viewport coordinates, for placing the toolbar. */
 export type SelectionRect = SelectionContext["rect"];
 
-/** Where a table of contents entry leads: an EPUB href, or a point on a PDF page (`top` is a fraction from the page's top). */
-export type TocTarget = { kind: "epub"; href: string } | { kind: "pdf"; page: number; top: number };
+/** Where a table of contents entry leads: an EPUB href, a point on a PDF page, or a Markdown block index. */
+export type TocTarget =
+  | { kind: "epub"; href: string }
+  | { kind: "pdf"; page: number; top: number }
+  | { kind: "md"; block: number };
 
 /** One line of a book's table of contents, flattened in reading order. `depth` is 0 for top-level entries. */
 export interface TocEntry {

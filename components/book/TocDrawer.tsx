@@ -113,7 +113,7 @@ export const TocDrawer = memo(function TocDrawer({
         <EmptyState
           icon={<TableOfContents />}
           title="No chapters to show"
-          body={format === "pdf" ? "This PDF has no outline." : "This book has no table of contents."}
+          body={format === "pdf" ? "This PDF has no outline." : format === "md" ? "This resource has no headings." : "This book has no table of contents."}
         />
       ) : (
         <ol ref={listRef} className="min-h-0 flex-1 overflow-y-auto pb-4 pl-1">

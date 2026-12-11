@@ -32,7 +32,7 @@ import { isStudy } from "@/lib/shared/study";
 import { tidyTitle, type Anchor, type BookFormat, type BookId, type BookState, type CardSet, type Highlight, type PanelTab, type PassageThread, type QuotedPassage, type ReadingFont, type ReadingTheme, type SelectionContext, type Thread } from "@/lib/shared/types";
 import { BookHeader, READ_ALOUD_SHORTCUT, SPOTLIGHT_SHORTCUT, TOC_SHORTCUT } from "./BookHeader";
 import { ErrorBanner, Toast, useToast } from "./FloatingMessages";
-import { LazyEpubReader, LazyPdfReader } from "./LazyReader";
+import { LazyEpubReader, LazyMarkdownReader, LazyPdfReader } from "./LazyReader";
 import { useNoticeExit } from "./noticeExit";
 import type { PlaceStore, ReadingSpot } from "./place";
 import { FocusClock } from "./FocusSession";
@@ -187,7 +187,7 @@ export function BookWorkspace({
   }, []);
   /* The glance worker starts as the book opens, so the first glance does not wait for the CLI to start. */
   useEffect(() => {
-    if (book.format !== "epub") return;
+    if (book.format !== "epub" && book.format !== "md") return;
     void fetch(`/api/books/${book.id}/glance`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ warm: true }) }).catch(() => {});
   }, [book.id, book.format]);
   /* The glance card's code loads as glance mode turns on, so the first glance does not wait for it. */
@@ -324,8 +324,8 @@ export function BookWorkspace({
       shift: true,
       skipInText: true,
       run: () => {
-        /* The glance reads an EPUB's page; a PDF or a book that failed to open has none. */
-        if (book.format === "epub" && !error) toggleGlanceMode();
+        /* The glance reads an EPUB's page or a Markdown Resource; a PDF or a book that failed to open has none. */
+        if ((book.format === "epub" || book.format === "md") && !error) toggleGlanceMode();
       },
     },
     { code: "KeyK", shift: false, run: search.open },
@@ -570,7 +570,7 @@ export function BookWorkspace({
               ref={readerAreaRef}
               onPointerEnter={prefetchToolbar}
               data-dark-pages={(book.format === "pdf" && pageTheme(pdfTheme) === "dark") || undefined}
-              data-reading-theme={book.format === "epub" && epubTheme !== "auto" ? epubTheme : undefined}
+              data-reading-theme={(book.format === "epub" || book.format === "md") && epubTheme !== "auto" ? epubTheme : undefined}
               className={clsx("relative flex h-full min-w-0 flex-1 flex-col overflow-hidden bg-page", !bare && "rounded-xl shadow-canvas")}
             >
               {annotations.error ? <ErrorBanner message={annotations.error} onDismiss={annotations.dismissError} /> : null}
@@ -592,11 +592,19 @@ export function BookWorkspace({
                         onGlance={setGlance}
                         glanceMode={glanceMode}
                       />
+                    ) : book.format === "md" ? (
+                      <LazyMarkdownReader
+                        {...readerProps}
+                        onAttach={attachReader}
+                        font={previewFont === undefined ? settings.readingFont : previewFont}
+                        onGlance={setGlance}
+                        glanceMode={glanceMode}
+                      />
                     ) : (
                       <LazyPdfReader {...readerProps} onAttach={attachReader} />
                     )}
                     {glance ? <GlanceCard key={`${glance.term}|${glance.sentence}`} bookId={book.id} ask={glance} /> : null}
-                    {glanceMode && book.format === "epub" ? (
+                    {glanceMode && (book.format === "epub" || book.format === "md") ? (
                       <span role="status" className="pointer-events-none absolute left-1/2 top-3 z-30 -translate-x-1/2 rounded-full bg-panel-raised px-3 py-1 text-label text-fog shadow-float">
                         Glance mode: rest on a word · {GLANCE_SHORTCUT} to stop
                       </span>

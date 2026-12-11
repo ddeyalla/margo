@@ -2,7 +2,7 @@ import { readFileSync, statSync } from "node:fs";
 import path from "node:path";
 
 export interface AppConfig {
-  booksDir: string;
+  booksDir: string | null;
   notesDir: string | null;
   dataDir: string;
 }
@@ -73,9 +73,14 @@ export const getFolders = (): { dataDir: string; books: FolderChoice; notes: Fol
   };
 };
 
-/** Reads the folders from the environment and settings.json. A missing books folder is the one hard error. */
+/** Reads the folders from the environment and settings.json. Both booksDir and notesDir are optional. */
 export const getConfig = (): AppConfig => {
   const { dataDir, books, notes } = getFolders();
-  if (!books.path) throw new BooksFolderMissing();
   return { booksDir: books.path, notesDir: notes.path, dataDir };
+};
+
+/** Ensures a local books folder is configured for operations that mutate booksDir entries. */
+export const requireBooksDir = (root: string | null = getConfig().booksDir): string => {
+  if (!root) throw new BooksFolderMissing();
+  return root;
 };

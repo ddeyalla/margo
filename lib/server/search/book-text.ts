@@ -3,6 +3,7 @@ import { DOMParser, onErrorStopParsing, type Document as XmlDocument, type Eleme
 import { unzipSync } from "fflate";
 import { chapterAt, pageText, readOutline } from "@/components/reader/pdf";
 import * as CFI from "@/public/vendor/foliate-js/epubcfi.js";
+import { parseMarkdownResource } from "@/lib/shared/markdown-resource";
 import type { Anchor } from "@/lib/shared/types";
 import { pdfAssetsDir } from "../pdf-assets";
 
@@ -300,4 +301,32 @@ export const pdfBlocks = async (data: Uint8Array): Promise<TextBlock[]> => {
   } finally {
     await task.destroy();
   }
+};
+
+/**
+ * Every non-empty block of a Markdown Resource, using the same deterministic block splitter as `MarkdownReader`,
+ * so BM25 search hits jump directly to the exact `[data-md-block]` index in the reader.
+ */
+export const mdBlocks = (data: Uint8Array): TextBlock[] => {
+  const parsed = parseMarkdownResource(new TextDecoder().decode(data));
+  const blocks: TextBlock[] = [];
+  let sectionPart = 0;
+  for (const block of parsed.blocks) {
+    if (block.kind === "heading" && (block.headingLevel ?? 99) <= 3) sectionPart += 1;
+    const clean = squash(block.text);
+    if (!clean) continue;
+    blocks.push({
+      anchor: {
+        kind: "md",
+        heading: block.heading,
+        block: block.index,
+        start: 0,
+        end: block.text.length,
+      },
+      text: clean,
+      chapter: block.heading,
+      part: sectionPart,
+    });
+  }
+  return blocks;
 };

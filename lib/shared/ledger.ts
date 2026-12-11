@@ -69,7 +69,16 @@ const topicOf = (text: string) => {
   return line.length > MAX_TOPIC ? `${line.slice(0, MAX_TOPIC - 1)}…` : line;
 };
 
-export const anchorItem = (anchor: Anchor) => `anchor:${anchor.kind === "epub" ? anchor.cfi : `p${anchor.page}:${anchor.start}-${anchor.end}`}`;
+export const anchorItem = (anchor: Anchor) =>
+  `anchor:${
+    anchor.kind === "epub"
+      ? anchor.cfi
+      : anchor.kind === "pdf"
+        ? `p${anchor.page}:${anchor.start}-${anchor.end}`
+        : anchor.kind === "md"
+          ? `md:${anchor.block}:${anchor.start}-${anchor.end}`
+          : `vid:${anchor.startSec}-${anchor.endSec}`
+  }`;
 
 /** An item an agent names by topic alone. */
 export const topicItem = (topic: string) => `topic:${topic.toLowerCase().replace(/\W+/g, " ").trim()}`;

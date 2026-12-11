@@ -1,7 +1,7 @@
 import { readFile } from "node:fs/promises";
 import { chunkRanges } from "@/lib/shared/search";
 import type { Anchor, BookFormat } from "@/lib/shared/types";
-import { epubBlocks, pdfBlocks, type TextBlock } from "./book-text";
+import { epubBlocks, mdBlocks, pdfBlocks, type TextBlock } from "./book-text";
 
 /**
  * A book's text, split for search, in DATA_DIR/search/<book id>.json. It is derived from the book file and
@@ -38,7 +38,11 @@ export const extractText = async (
   const buf = await readFile(absPath);
   const data = new Uint8Array(buf.buffer, buf.byteOffset, buf.byteLength);
   const blocks: TextBlock[] =
-    format === "pdf" ? await pdfBlocks(data) : epubBlocks(data);
+    format === "md"
+      ? mdBlocks(data)
+      : format === "pdf"
+        ? await pdfBlocks(data)
+        : epubBlocks(data);
   const chapters: string[] = [];
   const chapterIndex = new Map<string, number>();
   const stored = blocks.map((block) => {

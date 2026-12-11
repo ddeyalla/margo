@@ -16,7 +16,7 @@ const thicknessOf = (book: ShelfBook) => Math.round(Math.min(40, Math.max(18, 16
 /** Where the book is, in words: its progress, or its format and size when it was never opened. */
 const placeOf = (book: ShelfBook) =>
   book.progress === null
-    ? `${book.format === "epub" ? "EPUB" : "PDF"} · ${formatSize(book.sizeBytes)}`
+    ? `${book.format === "epub" ? "EPUB" : book.format === "pdf" ? "PDF" : "MD"} · ${formatSize(book.sizeBytes)}`
     : book.progress >= FINISHED
       ? "Finished"
       : `${Math.round(book.progress * 100)}% read`;

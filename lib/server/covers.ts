@@ -123,6 +123,7 @@ const makeCover = async (found: FoundBook): Promise<Buffer | null> => {
 };
 
 const drawCover = async ({ book, absPath }: FoundBook): Promise<Buffer | null> => {
+  if (book.format === "md") return null;
   /* A view of the file bytes, not a copy: a copy of a big book doubles the memory held while the cover is drawn. */
   const file = await readFile(absPath);
   const data = new Uint8Array(file.buffer, file.byteOffset, file.byteLength);

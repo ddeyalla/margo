@@ -2,7 +2,7 @@ import { mkdir, mkdtemp, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { BooksFolderMissing, ConfigError, getConfig, getFolders } from "@/lib/server/config";
+import { BooksFolderMissing, ConfigError, getConfig, getFolders, requireBooksDir } from "@/lib/server/config";
 
 describe("getConfig", () => {
   let dir: string;
@@ -55,14 +55,16 @@ describe("getConfig", () => {
     expect(getConfig()).toMatchObject({ booksDir: "/in/other", dataDir: other });
   });
 
-  it("throws BooksFolderMissing when neither source has a books folder", async () => {
-    expect(() => getConfig()).toThrow(BooksFolderMissing);
+  it("returns booksDir as null when neither source sets a books folder, and throws from requireBooksDir", async () => {
+    expect(getConfig()).toEqual({ booksDir: null, notesDir: null, dataDir: path.join(dir, "data") });
+    expect(() => requireBooksDir()).toThrow(BooksFolderMissing);
     await saveSettings({ booksDir: "relative/path" });
-    expect(() => getConfig()).toThrow(BooksFolderMissing);
+    expect(getConfig().booksDir).toBeNull();
+    expect(() => requireBooksDir()).toThrow(BooksFolderMissing);
   });
 
   it("ignores an unreadable settings.json", async () => {
     await writeFile(path.join(dir, "data", "settings.json"), "{not json");
-    expect(() => getConfig()).toThrow(BooksFolderMissing);
+    expect(getConfig()).toEqual({ booksDir: null, notesDir: null, dataDir: path.join(dir, "data") });
   });
 });

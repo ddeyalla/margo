@@ -126,7 +126,7 @@ export function BookHeader({
       </div>
       <Divider />
       <Segmented label="Reading mode" options={MODES} value={settings.readingMode} onChange={(mode) => choose("readingMode", mode)} />
-      {format === "epub" ? (
+      {format === "epub" || format === "md" ? (
         <ReadingSettings
           theme={settings.epubPage}
           onTheme={(theme) => choose("epubPage", theme)}

@@ -3,7 +3,7 @@ import { createReadStream } from "node:fs";
 import { readdir, stat } from "node:fs/promises";
 import path from "node:path";
 import type { BookFormat, BookId, LibraryBook } from "@/lib/shared/types";
-import { ConfigError, getConfig } from "./config";
+import { ConfigError, getConfig, requireBooksDir } from "./config";
 import { parseFileName, type FileTitle } from "./filename";
 import {
   isBookId,
@@ -15,6 +15,7 @@ import {
   type LibraryIndex,
   type StoredIndex,
 } from "./library-index";
+import { isResourceRelPath, scanResources } from "./resources";
 import { holdSaved, prettyJson, savedBookIds, serializedFile, writeFileAtomic } from "./store";
 
 export { bookIdOf, isBookId } from "./library-index";
@@ -77,8 +78,8 @@ const toBook = (id: LibraryBook["id"], file: ScannedFile): LibraryBook => ({
 
 const indexFile = (dataDir: string) => path.join(/*turbopackIgnore: true*/ dataDir, "library.json");
 
-/* One library is one books folder read against one data folder. */
-const scanKey = (root: string, dataDir: string) => `${path.resolve(root)}\0${path.resolve(dataDir)}`;
+/* One library is one optional books folder read against one data folder. */
+const scanKey = (root: string | null, dataDir: string) => `${root ? path.resolve(root) : "<no-books>"}\0${path.resolve(dataDir)}`;
 
 /* Hard links are reported once per index file and set of paths, not on every scan. */
 const reportedSkips = new Map<string, string>();
@@ -267,8 +268,25 @@ export const changeLibrary = <T>(
     }
   });
 
-/** Lists the books folder, gives each file its id from library.json and notes which ids have saved data. */
-const identify = (root: string, dataDir: string): Promise<ScannedLibrary> => changeLibrary(root, dataDir, (scan) => ({ value: scan }));
+/** Lists the optional books folder plus saved Markdown Resources under `DATA_DIR/resources/`. */
+const identify = async (root: string | null, dataDir: string): Promise<ScannedLibrary> => {
+  const [local, resources] = await Promise.all([
+    root
+      ? changeLibrary(root, dataDir, (scan) => ({ value: scan }))
+      : Promise.all([readIndex(indexFile(dataDir)), savedBookIds(dataDir)]).then(([index, saved]) => ({
+          index: index ?? ({} as LibraryIndex),
+          books: [] as LibraryBook[],
+          saved,
+        })),
+    scanResources(dataDir),
+  ]);
+  if (!resources.books.length) return local;
+  return {
+    index: { ...local.index, ...resources.index },
+    books: [...local.books, ...resources.books],
+    saved: local.saved,
+  };
+};
 
 /* A batch is saved after this many hashes or this long, whichever comes first, so a fresh library costs a
    handful of index writes rather than one per book, and a slow disk still saves its progress. */
@@ -288,11 +306,13 @@ interface Hashed {
  * if neither the file nor its entry changed while it was read. Errors are logged and never reach a scan.
  */
 export const backfillHashes = (
-  root: string = getConfig().booksDir,
+  root: string | null = getConfig().booksDir,
   dataDir: string = getConfig().dataDir,
   hash: (absPath: string) => Promise<string> = sha256OfFile,
 ): Promise<void> => {
-  const key = scanKey(root, dataDir);
+  if (!root) return Promise.resolve();
+  const booksRoot = root;
+  const key = scanKey(booksRoot, dataDir);
   const running = backfills.get(key);
   if (running) return running;
   const file = indexFile(dataDir);
@@ -308,7 +328,7 @@ export const backfillHashes = (
       return work;
     });
   const save = (batch: readonly Hashed[]) =>
-    updateIndex(root, dataDir, (current) => {
+    updateIndex(booksRoot, dataDir, (current) => {
       const index: LibraryIndex = { ...current };
       let changed = false;
       for (const { id, entry: hashed, sha256 } of batch) {
@@ -330,7 +350,7 @@ export const backfillHashes = (
         for (const [id, entry] of work) {
           let sha256: string | null;
           try {
-            sha256 = await hashIfUnchanged(root, entry, hash);
+            sha256 = await hashIfUnchanged(booksRoot, entry, hash);
           } catch (error) {
             if ((error as NodeJS.ErrnoException).code === "ENOENT") stale = true;
             else if (!failed.has(versionKey(id, entry))) {
@@ -363,16 +383,16 @@ export const backfillHashes = (
   return run;
 };
 
-const freshScan = (root: string, dataDir: string): Scan | null => {
+const freshScan = (root: string | null, dataDir: string): Scan | null => {
   const scan = scans.get(scanKey(root, dataDir));
   return scan && Date.now() - scan.at < SCAN_TTL_MS ? scan : null;
 };
 
 /**
- * The library read from disk now: every EPUB and PDF under `root` with the ids library.json in `dataDir`
- * gives them, and the ids with saved data. Hidden files and folders are skipped. Lookups reuse it briefly.
+ * The library read from disk now: every EPUB and PDF under `root` (when configured) plus saved `.md` Resources
+ * under `dataDir/resources/`, and the ids with saved data. Hidden files and folders are skipped.
  */
-export const readLibrary = (root: string = getConfig().booksDir, dataDir: string = getConfig().dataDir): Promise<ScannedLibrary> => {
+export const readLibrary = (root: string | null = getConfig().booksDir, dataDir: string = getConfig().dataDir): Promise<ScannedLibrary> => {
   const key = scanKey(root, dataDir);
   const scan: Scan = { at: Date.now(), library: identify(root, dataDir) };
   scans.set(key, scan);
@@ -383,11 +403,11 @@ export const readLibrary = (root: string = getConfig().booksDir, dataDir: string
 };
 
 /** The library as a scan of the last few seconds saw it, or read now when there is none: for calls made on every keystroke. */
-export const recentLibrary = (root: string = getConfig().booksDir, dataDir: string = getConfig().dataDir): Promise<ScannedLibrary> =>
+export const recentLibrary = (root: string | null = getConfig().booksDir, dataDir: string = getConfig().dataDir): Promise<ScannedLibrary> =>
   freshScan(root, dataDir)?.library ?? readLibrary(root, dataDir);
 
-/** Every EPUB and PDF under `root`, read from disk now, with the ids library.json in `dataDir` gives them. */
-export const scanLibrary = async (root: string = getConfig().booksDir, dataDir: string = getConfig().dataDir): Promise<LibraryBook[]> => [
+/** Every EPUB, PDF and saved `.md` Resource, read from disk now. */
+export const scanLibrary = async (root: string | null = getConfig().booksDir, dataDir: string = getConfig().dataDir): Promise<LibraryBook[]> => [
   ...(await readLibrary(root, dataDir)).books,
 ];
 
@@ -396,34 +416,52 @@ export interface FoundBook {
   absPath: string;
 }
 
+/** Resolves a `LibraryBook` to its absolute path on disk, refusing any traversal outside `booksDir` or `dataDir/resources`. */
+export const resolveBookPath = (book: LibraryBook, root: string | null, dataDir: string): string | null => {
+  const base = book.format === "md" && isResourceRelPath(book.relPath) ? dataDir : root;
+  if (!base) return null;
+  const resolvedBase = path.resolve(base);
+  const absPath = path.resolve(/*turbopackIgnore: true*/ resolvedBase, book.relPath);
+  const inside = path.relative(resolvedBase, absPath);
+  if (!inside || inside === ".." || inside.startsWith(`..${path.sep}`) || path.isAbsolute(inside)) return null;
+  if (book.format === "md" && isResourceRelPath(book.relPath)) {
+    const resRoot = path.resolve(/*turbopackIgnore: true*/ resolvedBase, "resources");
+    const insideRes = path.relative(resRoot, absPath);
+    if (!insideRes || insideRes === ".." || insideRes.startsWith(`..${path.sep}`) || path.isAbsolute(insideRes)) return null;
+  }
+  return absPath;
+};
+
 /**
- * The only way to turn a request into a file path. The id must match a book
- * the scan found, so a crafted id can never name a file outside BOOKS_DIR.
+ * The only way to turn a request into a file path. The id must match a book or saved resource
+ * the scan found, so a crafted id can never name an arbitrary file on disk.
  */
 export const findBook = async (
   id: unknown,
-  root: string = getConfig().booksDir,
+  root: string | null = getConfig().booksDir,
   dataDir: string = getConfig().dataDir,
 ): Promise<FoundBook | null> => {
   if (!isBookId(id)) return null;
   const cached = freshScan(root, dataDir);
   const byId = (books: LibraryBook[]) => books.find((candidate) => candidate.id === id);
-  /* A book added since the cached scan is found by looking again once. */
+  /* A book or resource added since the cached scan is found by looking again once. */
   const book = (cached && byId((await cached.library).books)) || byId((await readLibrary(root, dataDir)).books);
   if (!book) return null;
-  const absPath = path.resolve(/*turbopackIgnore: true*/ root, book.relPath);
-  const inside = path.relative(path.resolve(root), absPath);
-  if (!inside || inside === ".." || inside.startsWith(`..${path.sep}`) || path.isAbsolute(inside)) return null;
+  const absPath = resolveBookPath(book, root, dataDir);
+  if (!absPath) return null;
   return { book, absPath };
 };
 
 /** Plain words for why the library can't be listed, for the library and book pages alike. */
-export const libraryProblem = (error: unknown, root?: string): string => {
+export const libraryProblem = (error: unknown, root?: string | null): string => {
   if (error instanceof ConfigError) return error.message;
   if (error instanceof LibraryIndexError)
     return `The saved library index in the data folder (${error.file}) can't be read, so nothing was changed. Fix or restore that file, then reload.`;
   const missing = error instanceof Error && "code" in error && error.code === "ENOENT";
-  return missing
-    ? `The books folder ${root ?? getConfig().booksDir} does not exist. Check the books folder under Folders, or BOOKS_DIR in .env.local.`
+  const folder = root ?? getConfig().booksDir;
+  return missing && folder
+    ? `The books folder ${folder} does not exist. Check the books folder under Folders, or BOOKS_DIR in .env.local.`
     : "The books folder could not be read. Check the books folder under Folders, or BOOKS_DIR in .env.local.";
 };
+
+export { requireBooksDir };

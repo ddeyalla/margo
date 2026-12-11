@@ -3,7 +3,7 @@ import type { Board, BoardMention } from "./boards";
 import type { ChapterQuiz, QuizSkip } from "./quiz";
 import type { Study } from "./study";
 
-export type BookFormat = "epub" | "pdf";
+export type BookFormat = "epub" | "pdf" | "md";
 
 /** sha1 of the book's path relative to BOOKS_DIR, hex. */
 export type BookId = string & { readonly __brand: "BookId" };
@@ -46,12 +46,15 @@ export interface MissingBook {
 
 export type Anchor =
   | { kind: "epub"; cfi: string }
-  | { kind: "pdf"; page: number; start: number; end: number };
+  | { kind: "pdf"; page: number; start: number; end: number }
+  | { kind: "md"; heading: string | null; block: number; start: number; end: number }
+  | { kind: "video"; startSec: number; endSec: number };
 
-/** A reading position. PDF positions carry no character range, only a page and a fraction scrolled into it. */
+/** A reading position. PDF and Markdown positions track their page or block plus scroll progress. */
 export type Position =
   | { kind: "epub"; cfi: string; fraction: number }
-  | { kind: "pdf"; page: number; offset: number; fraction: number };
+  | { kind: "pdf"; page: number; offset: number; fraction: number }
+  | { kind: "md"; block: number; offset: number; fraction: number };
 
 export interface SelectionContext {
   text: string;
