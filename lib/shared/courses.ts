@@ -31,12 +31,46 @@ export interface CourseReading {
   chapters: CourseChapter[];
 }
 
+export type CourseDepth = "beginner" | "intermediate" | "advanced";
+export type CourseHorizon = "sprint" | "focused" | "deep";
+export type SittingMinutes = 15 | 30 | 45;
+
+export interface CourseUnitSource {
+  title: string;
+  publishedAt: string;
+  resourceId: BookId | null;
+  url: string | null;
+}
+
+export interface UnitCoverage {
+  tested: number;
+  total: number;
+  held: number;
+  shaky: number;
+}
+
 export interface CourseUnit {
   title: string;
   concepts: string[];
   /** Rough weeks the unit takes at the Course's weekly time, or null when the tutor gave none. */
   weeks: number | null;
   readings: CourseReading[];
+  /** Compiled Unit .md resource id, when compiled by the Pareto Course compiler. */
+  unitResourceId?: BookId;
+  /** Top-of-unit 1-line Prediction Prompt question (max 1 per Unit). */
+  predictionPrompt?: string;
+  /** Short hint telling the Learner which section answers the Prediction Prompt. */
+  predictionAnswerHint?: string;
+  /** Saved Learner guess for the Prediction Prompt (zero penalty). */
+  predictionGuess?: string;
+  /** True when the Learner tapped "Just show me" on the Prediction Prompt. */
+  predictionSkipped?: boolean;
+  /** Estimated minutes for reading + end-of-unit check. */
+  estimatedMinutes?: number;
+  /** Verified primary sources cited inside this Unit. */
+  sources?: CourseUnitSource[];
+  /** Compilation status for Unit-1-first background compilation. */
+  status?: "pending" | "compiling" | "ready" | "failed";
 }
 
 /** What the tutor proposes in the planning chat, matched against the library. */
@@ -47,6 +81,12 @@ export interface Roadmap {
   weeklyHours: number | null;
   /** The rough timeline in words, such as "about 10 weeks". */
   timeline: string | null;
+  /** Structured Wedge A depth setting. */
+  depth?: CourseDepth;
+  /** Structured Wedge A horizon setting. */
+  horizon?: CourseHorizon;
+  /** Learner's daily sitting budget in minutes. */
+  sittingMinutes?: SittingMinutes;
   books: CourseBook[];
   units: CourseUnit[];
 }
@@ -352,4 +392,59 @@ export interface CourseContext {
   steps: CourseStep[];
   /** `stepKey`s of passed steps. */
   passed: string[];
+  /** Structured Wedge A Course depth, when set. */
+  depth?: CourseDepth;
+  /** Structured Wedge A Course horizon, when set. */
+  horizon?: CourseHorizon;
+  /** Unit metadata when this book is a compiled Course Unit. */
+  unitIndex?: number;
+  unitCount?: number;
+  unitTitle?: string;
+  unitConcepts?: string[];
+  predictionPrompt?: string;
+  predictionAnswerHint?: string;
+  predictionGuess?: string;
+  predictionSkipped?: boolean;
 }
+
+export interface UnitBudget {
+  unitCount: number;
+  readingMinutes: number;
+  checkMinutes: number;
+  targetWordsPerUnit: number;
+  maxWordsPerUnit: number;
+}
+
+const READING_WPM = 230;
+
+/**
+ * Deterministic word-count and unit-count budget derived from Duration (`horizon`) and `sittingMinutes`.
+ * Uses 230 wpm reading speed plus 3-5 minutes reserved for the end-of-unit check.
+ */
+export const unitBudget = (horizon: CourseHorizon, sittingMinutes: SittingMinutes): UnitBudget => {
+  const unitCount = horizon === "sprint" ? 3 : horizon === "focused" ? 5 : 8;
+  const checkMinutes = sittingMinutes === 15 ? 3 : sittingMinutes === 30 ? 5 : 7;
+  const readingMinutes = Math.max(8, sittingMinutes - checkMinutes);
+  const targetWordsPerUnit = Math.round(readingMinutes * READING_WPM * 0.85);
+  const maxWordsPerUnit = Math.round(readingMinutes * READING_WPM);
+  return { unitCount, readingMinutes, checkMinutes, targetWordsPerUnit, maxWordsPerUnit };
+};
+
+/** Depth-specific framing passed to the compiler, tutor system prompt, and Glances. */
+export const depthGuidance = (depth: CourseDepth): string => {
+  if (depth === "beginner") {
+    return "Learner depth: Beginner. Use plain language, concrete analogies, and step-by-step scaffolding. Explain foundational terms clearly before combining them.";
+  }
+  if (depth === "advanced") {
+    return "Learner depth: Advanced. Skip introductory definitions. Focus on edge cases, failure modes, primary derivations, trade-offs, and concise direct critique.";
+  }
+  return "Learner depth: Intermediate. Focus on mental models, architecture trade-offs, and practical application. Skip basic definitions unless a subtle distinction matters.";
+};
+
+/** Auto-selects CourseDepth from the optional 60-second 3-question Pre-Check. */
+export const scorePreCheck = (answers: readonly { correct: boolean }[]): CourseDepth => {
+  const correct = answers.filter((a) => a.correct).length;
+  if (correct >= 3) return "advanced";
+  if (correct === 2) return "intermediate";
+  return "beginner";
+};

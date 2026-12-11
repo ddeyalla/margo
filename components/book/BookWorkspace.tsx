@@ -33,6 +33,9 @@ import { tidyTitle, type Anchor, type BookFormat, type BookId, type BookState, t
 import { BookHeader, READ_ALOUD_SHORTCUT, SPOTLIGHT_SHORTCUT, TOC_SHORTCUT } from "./BookHeader";
 import { ErrorBanner, Toast, useToast } from "./FloatingMessages";
 import { LazyEpubReader, LazyMarkdownReader, LazyPdfReader } from "./LazyReader";
+import { CoverageStrip } from "@/components/reader/CoverageStrip";
+import { PredictionPromptCard } from "@/components/reader/PredictionPromptCard";
+import { signalOf } from "@/lib/shared/confidence";
 import { useNoticeExit } from "./noticeExit";
 import type { PlaceStore, ReadingSpot } from "./place";
 import { FocusClock } from "./FocusSession";
@@ -517,6 +520,28 @@ export function BookWorkspace({
     onHighlightClick: (id, rect) => setMenu({ id, rect }),
   };
 
+  const activeUnitCourse = useMemo(
+    () => courses.find((c) => c.unitIndex !== undefined) ?? null,
+    [courses],
+  );
+  const unitCoverage = useMemo(() => {
+    if (!activeUnitCourse) return null;
+    const unitQuiz = quizzes.quizzes.find((q) => q.chapter === activeUnitCourse.unitTitle) ?? quizzes.quizzes[0] ?? null;
+    const total = Math.max(activeUnitCourse.unitConcepts?.length ?? 0, unitQuiz?.questions.length ?? 0);
+    const latestAttempt = unitQuiz?.attempts.at(-1) ?? null;
+    const tested = latestAttempt ? latestAttempt.answers.length : 0;
+    let held = 0;
+    let shaky = 0;
+    if (latestAttempt) {
+      for (const answer of latestAttempt.answers) {
+        const sig = signalOf(answer.correct, answer.confidence);
+        if (answer.correct && (sig === "held" || sig === null)) held += 1;
+        else shaky += 1;
+      }
+    }
+    return { tested, total, held, shaky, chapter: unitQuiz?.chapter ?? activeUnitCourse.unitTitle ?? null };
+  }, [activeUnitCourse, quizzes.quizzes]);
+
   return (
     <div className="flex h-dvh flex-col bg-ink">
       <title>{`${title} · Margo`}</title>
@@ -578,6 +603,34 @@ export function BookWorkspace({
                 <OpenFailed failure={error} />
               ) : (
                 <>
+                  {activeUnitCourse && unitCoverage ? (
+                    <CoverageStrip
+                      courseName={activeUnitCourse.name}
+                      unitNumber={(activeUnitCourse.unitIndex ?? 0) + 1}
+                      unitCount={activeUnitCourse.unitCount ?? 1}
+                      coverage={unitCoverage}
+                      onOpenCheck={
+                        unitCoverage.chapter
+                          ? () => {
+                              const chapter = unitCoverage.chapter!;
+                              const quiz = quizzes.quizzes.find((q) => q.chapter === chapter);
+                              if (quiz) setQuizChapter(chapter);
+                              else void quizzes.write(chapter);
+                            }
+                          : undefined
+                      }
+                    />
+                  ) : null}
+                  {activeUnitCourse?.predictionPrompt ? (
+                    <PredictionPromptCard
+                      courseId={activeUnitCourse.id}
+                      unitIndex={activeUnitCourse.unitIndex ?? 0}
+                      prompt={activeUnitCourse.predictionPrompt}
+                      answerHint={activeUnitCourse.predictionAnswerHint}
+                      initialGuess={activeUnitCourse.predictionGuess}
+                      initialSkipped={activeUnitCourse.predictionSkipped}
+                    />
+                  ) : null}
                   <div className="relative min-h-0 flex-1">
                     {book.format === "epub" ? (
                       <LazyEpubReader

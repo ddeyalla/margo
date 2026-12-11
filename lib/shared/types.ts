@@ -297,6 +297,10 @@ export interface Cue {
   rubric?: string[];
   /** Set on an item that came from a chapter quiz's question, so it is moved into the bank once. */
   origin?: { chapter: string; questionId: string };
+  /** True when earned from a high-confidence wrong answer (confidence >= 70%). Prioritized first in review triage. */
+  misconception?: boolean;
+  /** Why this Earned Card entered the FSRS queue. */
+  earnedReason?: "miss" | "low-confidence" | "misconception" | "manual";
 }
 
 /**

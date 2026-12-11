@@ -50,8 +50,37 @@ export const coursesForBook = async (bookId: BookId): Promise<CourseContext[]> =
     console.error("Could not read courses.json:", error);
     return { courses: [] as Course[] };
   });
-  const reading = courses.filter((course) => courseSteps(course).some((step) => step.bookId === bookId));
-  return Promise.all(reading.map(async (course) => ({ id: course.id, name: course.name, steps: courseSteps(course), passed: [...(await passedSteps(course))] })));
+  const reading = courses.filter(
+    (course) =>
+      courseSteps(course).some((step) => step.bookId === bookId) ||
+      course.units.some((unit) => unit.unitResourceId === bookId),
+  );
+  return Promise.all(
+    reading.map(async (course) => {
+      const unitIndex = course.units.findIndex((unit) => unit.unitResourceId === bookId);
+      const unit = unitIndex >= 0 ? course.units[unitIndex] : null;
+      return {
+        id: course.id,
+        name: course.name,
+        steps: courseSteps(course),
+        passed: [...(await passedSteps(course))],
+        ...(course.depth ? { depth: course.depth } : {}),
+        ...(course.horizon ? { horizon: course.horizon } : {}),
+        ...(unit
+          ? {
+              unitIndex,
+              unitCount: course.units.length,
+              unitTitle: unit.title,
+              unitConcepts: unit.concepts,
+              ...(unit.predictionPrompt ? { predictionPrompt: unit.predictionPrompt } : {}),
+              ...(unit.predictionAnswerHint ? { predictionAnswerHint: unit.predictionAnswerHint } : {}),
+              ...(unit.predictionGuess !== undefined ? { predictionGuess: unit.predictionGuess } : {}),
+              ...(unit.predictionSkipped !== undefined ? { predictionSkipped: unit.predictionSkipped } : {}),
+            }
+          : {}),
+      };
+    }),
+  );
 };
 
 /** Coverage and retention of a Course as of `now`, read from its books' cards, quizzes and whiteboards. */

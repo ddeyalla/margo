@@ -1,7 +1,7 @@
 import { Suspense } from "react";
 import { connection } from "next/server";
 import { PageShell } from "@/components/courses/PageShell";
-import { PlanChat } from "@/components/courses/PlanChat";
+import { PlanIntake } from "@/components/courses/PlanIntake";
 import { Spinner } from "@/components/ui";
 import { readCourses } from "@/lib/server/courses/store";
 import { readSettings } from "@/lib/server/settings";
@@ -29,5 +29,12 @@ async function Plan({ searchParams }: Pick<PageProps<"/plan">, "searchParams">) 
   const id = one(params.id);
   const [{ plans }, settings] = await Promise.all([readCourses(), readSettings()]);
   const plan = id ? (plans.find((p) => p.id === id) ?? null) : null;
-  return <PlanChat initialPlan={plan} firstMessage={plan ? null : startText(one(params.q))} provider={settings.provider} models={settings.models} />;
+  return (
+    <PlanIntake
+      initialGoal={plan ? null : startText(one(params.q))}
+      initialPlan={plan}
+      provider={settings.provider}
+      models={settings.models}
+    />
+  );
 }

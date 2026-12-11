@@ -79,11 +79,36 @@ async function CourseView({ params }: Pick<PageProps<"/course/[id]">, "params">)
         <ol className="flex flex-col gap-4">
           {course.units.map((unit, index) => (
             <li key={index} className="flex flex-col gap-2 rounded-xl bg-panel px-4 py-3 shadow-canvas">
-              <p className="text-callout font-medium text-paper">
-                {index + 1}. {unit.title}
-                {unit.weeks ? <span className="font-normal text-dim"> · {unit.weeks} wk</span> : null}
-              </p>
+              <div className="flex flex-wrap items-baseline justify-between gap-2">
+                <p className="text-callout font-medium text-paper">
+                  {index + 1}. {unit.title}
+                  {unit.estimatedMinutes ? (
+                    <span className="font-normal text-dim"> · ~{unit.estimatedMinutes} min</span>
+                  ) : unit.weeks ? (
+                    <span className="font-normal text-dim"> · {unit.weeks} wk</span>
+                  ) : null}
+                </p>
+                {unit.unitResourceId ? (
+                  <Link
+                    href={`/book/${unit.unitResourceId}`}
+                    className="press shrink-0 rounded-sm bg-panel-raised px-2.5 py-1 text-label font-medium text-paper shadow-chip hover:bg-panel-hover"
+                  >
+                    Open Unit
+                  </Link>
+                ) : unit.status === "compiling" || unit.status === "pending" ? (
+                  <span className="shrink-0 text-label text-dim">Compiling…</span>
+                ) : null}
+              </div>
               {unit.concepts.length ? <p className="text-label leading-snug text-dim">{unit.concepts.join(" · ")}</p> : null}
+              {unit.sources?.length ? (
+                <div className="flex flex-wrap gap-1.5">
+                  {unit.sources.map((src, sIdx) => (
+                    <span key={sIdx} className="rounded bg-panel-raised px-2 py-0.5 text-[11px] text-fog">
+                      {src.title} ({src.publishedAt.slice(0, 4)})
+                    </span>
+                  ))}
+                </div>
+              ) : null}
               {unit.readings.map((reading, r) => {
                 const book = books.get(reading.book);
                 return (

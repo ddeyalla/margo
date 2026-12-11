@@ -1,4 +1,5 @@
 import { BOARD_FENCE, BOARD_OPS_GUIDE, type BoardMention } from "@/lib/shared/boards";
+import { depthGuidance, type CourseDepth } from "@/lib/shared/courses";
 import { placeLabel } from "@/lib/shared/place";
 import { firstQuoteNumber } from "@/lib/shared/quotes";
 import { isSixthReply } from "@/lib/shared/work";
@@ -28,6 +29,10 @@ export const TUTOR_SYSTEM = `You are a patient tutor sitting beside someone who 
 - Write math as LaTeX between double dollar signs: $$E = mc^2$$ within a sentence, or on lines of its own for a displayed equation. A single $ is a dollar sign.
 - Put code in a fenced block that names its language.
 - The reader may quote passages of the book into a message. Each comes numbered, as <passage n="2">. Whenever something you say rests on a quoted passage, link the few words that say it to that passage, as a Markdown link to #cite- and its number: "the author [treats memory as rebuilt, not stored](#cite-2)". Cite every such claim, with plain words and no brackets inside the link, and only numbers you were given. Never cite the selected passage this way, and never write "as you can see above": the link takes the reader there.`;
+
+/** Returns TUTOR_SYSTEM tailored with Course depth guidance when the book belongs to a Course with a depth set. */
+export const tutorSystemForDepth = (depth?: CourseDepth | null): string =>
+  depth ? `${TUTOR_SYSTEM}\n\n- ${depthGuidance(depth)}` : TUTOR_SYSTEM;
 
 /** What the reader's message says in the chat for each toolbar action. */
 export const ACTION_MESSAGES: Record<Exclude<TutorAction, TypedAction>, string> = {
@@ -93,6 +98,7 @@ const SIXTH_REPLY_NOTE = "(This is my sixth reply. Explain it fully now.)";
 export interface BookLabel {
   title: string;
   author: string | null;
+  depth?: CourseDepth | null;
 }
 
 /**
@@ -223,7 +229,7 @@ export const buildTurn = (book: BookLabel, thread: Thread, model: string | null,
       .filter(Boolean)
       .join("\n\n");
   return {
-  system: TUTOR_SYSTEM,
+  system: tutorSystemForDepth(book.depth),
   messages: sent.reduce<TutorMessage[]>((merged, message, index) => {
     const base = index === 0 ? opening() : [quoted(message), drawn(message), message.content].filter(Boolean).join("\n\n");
     const content = index === sent.length - 1 && isSixthReply(thread) ? `${base}\n\n${SIXTH_REPLY_NOTE}` : base;
