@@ -130,15 +130,29 @@ const extractArxivId = (url: URL): string | null => {
   return match?.[1] ?? null;
 };
 
-/** Rewrites GitHub `blob` Markdown URLs to `raw.githubusercontent.com` for Path 1 direct fetch. */
+/** Rewrites GitHub & HuggingFace URLs to direct raw Markdown (`README.md` / `blob`) for Path 1 direct fetch. */
 export const rewriteRawMarkdownUrl = (url: URL): URL | null => {
   if (/^raw\.githubusercontent\.com$/i.test(url.hostname) && /\.(?:md|mdx|txt)$/i.test(url.pathname)) {
     return url;
   }
   if (/^(?:www\.)?github\.com$/i.test(url.hostname)) {
-    const match = /^\/([^/]+)\/([^/]+)\/blob\/(.+\.(?:md|mdx))$/i.exec(url.pathname);
-    if (match) {
-      return new URL(`https://raw.githubusercontent.com/${match[1]}/${match[2]}/${match[3]}`);
+    const blob = /^\/([^/]+)\/([^/]+)\/blob\/(.+\.(?:md|mdx))$/i.exec(url.pathname);
+    if (blob) {
+      return new URL(`https://raw.githubusercontent.com/${blob[1]}/${blob[2]}/${blob[3]}`);
+    }
+    const repo = /^\/([^/]+)\/([^/]+)\/?$/i.exec(url.pathname);
+    if (repo && !["topics", "explore", "settings", "orgs", "marketplace"].includes(repo[1].toLowerCase())) {
+      return new URL(`https://raw.githubusercontent.com/${repo[1]}/${repo[2]}/HEAD/README.md`);
+    }
+  }
+  if (/^(?:www\.)?huggingface\.co$/i.test(url.hostname)) {
+    const space = /^\/spaces\/([^/]+)\/([^/]+)\/?$/i.exec(url.pathname);
+    if (space) {
+      return new URL(`https://huggingface.co/spaces/${space[1]}/${space[2]}/raw/main/README.md`);
+    }
+    const repo = /^\/([^/]+)\/([^/]+)\/?$/i.exec(url.pathname);
+    if (repo && !["spaces", "datasets", "models", "docs", "blog", "papers", "posts"].includes(repo[1].toLowerCase())) {
+      return new URL(`https://huggingface.co/${repo[1]}/${repo[2]}/raw/main/README.md`);
     }
   }
   if (/(?:\/llms(?:-full)?\.txt|\.(?:md|mdx))$/i.test(url.pathname)) {
