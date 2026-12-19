@@ -5,10 +5,13 @@ export interface LessonOutline {
   lessons: string[];
   index: number;
   objectives: string[];
+  approach?: "explain" | "guided" | "project";
+  project?: string;
 }
 
 /** Display fields only. A preview has no library identity until publication. */
 export type LessonPreviewEvent =
+  | { opening: { heading: string; body: string } }
   | { outline: LessonOutline }
   | { headings: string[] }
   | { section: { index: number; body: string } }

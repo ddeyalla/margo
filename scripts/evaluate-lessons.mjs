@@ -6,6 +6,7 @@ import path from "node:path";
 import { loadApp } from "./load-app.mjs";
 
 const cases = {
+  product: "ai product management",
   percentages: "I'm a beginner. Why does a 20% loss need a 25% gain to recover? Teach me how to calculate it for any loss.",
   agents: "I know Python and have used an LLM API. Teach me to build, evaluate and operate reliable AI agents in production. I want to build a customer support agent by the end.",
   sampling: "Using the attached field notes, teach me how to decide whether a survey estimate represents the entire campus. Show me how to correct it.",
@@ -50,13 +51,45 @@ There are 800 commuters and 200 residents enrolled. An interviewer at the dorm e
 const start = Date.now();
 const elapsed = () => Math.round((Date.now() - start) / 1000);
 const model = modelFor({}, "codex");
+const calls = [];
+let firstReadableSeconds;
+const arrivals = [];
+const provider = {
+  ...PROVIDERS.codex,
+  async *run(turn, signal) {
+    const task = turn.messages[0].content.split("\n", 1)[0];
+    const begin = Date.now();
+    try {
+      yield* PROVIDERS.codex.run(turn, signal);
+    } finally {
+      const call = { task, ms: Date.now() - begin, retry: turn.messages.length > 1, aborted: signal.aborted };
+      calls.push(call);
+      console.log(elapsed() + "s", call);
+    }
+  },
+};
 const options = {
-  dataDir, booksDir: null, notesDir: null, synthesizeProvider: PROVIDERS.codex, synthesizeModel: model,
+  dataDir, booksDir: null, notesDir: null, synthesizeProvider: provider, synthesizeModel: model,
+  onPreview(event) {
+    if (event.opening || event.section) {
+      const { index = 0, body } = event.opening || event.section;
+      const words = body.trim().split(/\s+/).length;
+      if (!arrivals.some((entry) => entry.index === index && entry.words === words)) {
+        arrivals.push({ index, words, seconds: elapsed() });
+        console.log(elapsed() + "s", "Section", index + 1, words, "words");
+      }
+    }
+    if (firstReadableSeconds === undefined && (event.opening || event.section?.index === 0)) {
+      firstReadableSeconds = elapsed();
+      console.log(firstReadableSeconds + "s", "First readable section");
+    }
+  },
   onProgress: (message) => console.log(elapsed() + "s", message),
 };
 console.log(name, model, dataDir);
 const draft = await draftCourseOutline(input, options);
-console.log("Lessons", draft.units.length);
+const outlineSeconds = elapsed();
+console.log(outlineSeconds + "s", "Lessons", draft.units.length);
 const { course, unit1ResourceId: id } = await createAndCompileCourse(draft, options);
 const file = path.join(dataDir, (await readBookState(id, dataDir)).meta.relPath);
 const bodyMarkdown = await readFile(file, "utf8");
@@ -64,7 +97,7 @@ const { citations, glances } = await readResourcePayload(id, file, dataDir);
 const report = evaluateCompiledCourse(course, [{
   unitIndex: 0, title: course.units[0].title, resourceId: id, bodyMarkdown, citations, glances, quiz: null,
 }]);
-const result = { model, seconds: elapsed(), file, course, report };
+const result = { model, calls, arrivals, firstReadableSeconds, outlineSeconds, seconds: elapsed(), file, course, report };
 await writeFile(path.join(dataDir, "report.json"), JSON.stringify(result, null, 2));
 console.log({ file, score: report.score, failures: report.failedGates });
 if (!report.passedAllGates) process.exitCode = 1;

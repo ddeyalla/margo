@@ -18,6 +18,7 @@ import { normalizePublishedAt } from "@/lib/shared/resource-validator";
 import type { BookId } from "@/lib/shared/types";
 import { getConfig } from "./config";
 import { clearDraft, generateLesson, prepareCurriculum } from "./courses/generation";
+import type { FirstSection } from "./courses/teaching";
 import { coursesFile, readCourses, updateCourses } from "./courses/store";
 import { scanLibrary } from "./library";
 import { readResourcePayload, resourceIdOf } from "./resources";
@@ -45,6 +46,8 @@ export interface RejectedSource {
 
 export interface CourseDraftResult {
   outlineKey?: string;
+  first?: FirstSection;
+  project?: string;
   name: string;
   goal: string;
   depth: CourseDepth;
@@ -395,6 +398,8 @@ export const draftCourseOutline = async (
   const tutor = rejectedSources.length ? null : await resolveSynthesizer(options);
   let depth = input.depth;
   let outlineKey: string | undefined;
+  let first: FirstSection | undefined;
+  let project: string | undefined;
   const units: CourseUnit[] = [];
   if (tutor) {
     options.onProgress?.("Designing the course around your goal…");
@@ -405,7 +410,9 @@ export const draftCourseOutline = async (
     const outline = await prepareCurriculum({
       goal: cleanGoal || courseName, depth, horizon: input.horizon, sittingMinutes: input.sittingMinutes,
       sources: verifiedSources, requiredSources, sourceDigest,
-    }, tutor, dataDir, deadline("outline", options.signal));
+    }, tutor, dataDir, deadline("outline", options.signal), options.onPreview);
+    first = outline.first;
+    project = outline.project;
     courseName = outline.name;
     depth = outline.depth;
     outlineKey = outline.outlineKey;
@@ -448,7 +455,7 @@ export const draftCourseOutline = async (
     name: courseName,
     goal: cleanGoal || courseName,
     depth,
-    outlineKey,
+    outlineKey, first, project,
     horizon: input.horizon,
     sittingMinutes: input.sittingMinutes,
     budget,
@@ -601,6 +608,7 @@ const compileUnit = async (
   unitIndex: number,
   options: CompilerOptions,
   creating = false,
+  first?: FirstSection,
 ): Promise<BookId> => {
   const config = getConfig();
   const dataDir = options.dataDir ?? config.dataDir;
@@ -614,6 +622,7 @@ const compileUnit = async (
   options.onPreview?.({ outline: {
     course: course.name, lessons: course.units.map((u) => u.title),
     index: unitIndex, objectives: unit.objectives ?? [],
+    approach: unit.approach, project: unit.approach === "project" ? course.project : undefined,
   } });
 
   const depth: CourseDepth = course.depth ?? "intermediate";
@@ -648,7 +657,7 @@ const compileUnit = async (
     ...tutor, course, index: unitIndex, signal: deadline("lesson", options.signal),
     sourceGroups: [...Map.groupBy(excerpts.map((_, i) => i + 1), (n) => excerpts[n - 1].source.resourceId).values()],
     excerpts: excerpts.map((ex, i) => `[#cite-${i + 1}] ${ex.source.title} — ${ex.heading}\n${ex.excerpt}`),
-  }, dataDir, options.onProgress, options.onPreview) : null;
+  }, dataDir, options.onProgress, options.onPreview, first) : null;
   options.signal?.throwIfAborted();
   options.onProgress?.(aiContent ? "Saving the reviewed lesson…" : "Preparing a reading from your sources…");
 
@@ -799,6 +808,7 @@ export const createAndCompileCourse = async (
     planId: null,
     name: draft.name,
     goal: draft.goal,
+    project: draft.project,
     level: draft.depth,
     depth: draft.depth,
     horizon: draft.horizon,
@@ -811,7 +821,7 @@ export const createAndCompileCourse = async (
     updatedAt: now,
   };
 
-  const unit1ResourceId = await compileUnit(initialCourse, 0, options, true);
+  const unit1ResourceId = await compileUnit(initialCourse, 0, options, true, draft.first);
   if (draft.outlineKey) await clearDraft(dataDir, draft.outlineKey);
   const course = (await readCourses(dataDir)).courses.find((c) => c.id === courseId);
   if (!course) throw new Error("This course was removed.");

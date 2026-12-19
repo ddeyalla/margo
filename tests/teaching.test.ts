@@ -89,6 +89,35 @@ describe("Lesson planning and writing", () => {
     expect(turns[1].messages.at(-1)?.content).toContain("paragraphs");
   });
 
+  it("repairs exact passages in the original section and revalidates references and definitions", async () => {
+    const previous: WrittenSection = {
+      body: "A price fell.\n\nUse the old base.\n\nCheck the price.",
+      glances: [{ term: "old base", kind: "core", meaning: "Starting amount" }],
+    };
+    const { ctx, turns } = mock({ edits: [
+      { before: "A price", after: "The price" },
+      { before: "old base", after: "remaining amount" },
+    ] });
+    expect(await writeSection(ctx, plan, 0, "Correct the base", previous)).toEqual({
+      body: "The price fell.\n\nUse the remaining amount.\n\nCheck the price.", glances: [],
+    });
+    expect(turns).toHaveLength(1);
+  });
+
+  it.each([
+    [{ before: "price", after: "amount" }],
+    [{ before: "missing", after: "amount" }],
+    [{ before: "A price fell.", after: "Changed." }, { before: "fell.", after: "rose." }],
+    [{ before: "A price fell.", after: "New claim [source](#cite-1)" }],
+    [{ before: "A price fell.", after: "A price fell." }],
+  ])("falls back to a full response on an invalid repair %j", async (...edits) => {
+    const { ctx, turns } = mock({ edits }, sections[1]);
+    expect(await writeSection(ctx, plan, 0, "Correct the base", {
+      body: "A price fell.\n\nCheck the price.", glances: [],
+    })).toEqual(sections[1]);
+    expect(turns).toHaveLength(2);
+  });
+
   it("preserves a long explanation and rejects heading injection, duplicate paragraphs and unknown citations", () => {
     const parse = (body: string) => parseWrittenSection(JSON.stringify({ body, glances: [] }), 1);
     const long = Array.from({ length: 800 }, (_, i) => `Case ${i} has a different starting price.`).join("\n\n");

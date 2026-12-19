@@ -46,6 +46,7 @@ export interface CourseUnitSource {
 export interface CourseUnit {
   title: string;
   concepts: string[];
+  approach?: "explain" | "guided" | "project";
   /** Teaching plan for a generated lesson. Older plans and source readings may omit it. */
   objectives?: string[];
   prerequisites?: string[];
@@ -71,7 +72,7 @@ export interface CourseUnit {
   estimatedMinutes?: number;
   /** Verified primary sources cited inside this Unit. */
   sources?: CourseUnitSource[];
-  /** A pending lesson is generated when opened. */
+  /** The next pending lesson can be prepared while its predecessor is being read. */
   status?: "pending" | "compiling" | "ready" | "failed";
 }
 
@@ -94,6 +95,7 @@ export interface Roadmap {
 }
 
 export interface Course extends Roadmap {
+  project?: string;
   id: string;
   /** The planning chat it came from; approving there again updates this Course. */
   planId: string | null;

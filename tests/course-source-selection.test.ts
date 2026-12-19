@@ -50,7 +50,10 @@ describe("Course source selection", () => {
     }
     await add("Rainfall", "## Unselected station\n\n" + paragraph);
     const tutor = outlineTutor([[1, 2, 3, 4, 5, 6]]);
-    const draft = await draftCourseOutline({ ...input, bookIds }, tutor.options);
+    const calls = vi.spyOn(tutor.options.synthesizeProvider, "run");
+    const draft = await draftCourseOutline({ ...input, bookIds }, { ...tutor.options, onPreview: vi.fn() });
+    expect(calls).toHaveBeenCalledOnce();
+    expect(calls.mock.calls[0][0].messages[0].content).toContain("COURSE_OUTLINE_TASK");
     expect(draft.units[0].sources?.map((s) => s.resourceId)).toEqual(bookIds);
     bookIds.forEach((_, i) => expect(tutor.prompt()).toContain(`[Source ${i + 1}] Station ${i + 1}`));
 

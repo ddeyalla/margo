@@ -2,7 +2,9 @@
 import { act, createElement as h, createRef } from "react";
 import { createRoot } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { GenerateLesson, StartLearningBox } from "@/components/courses/StartLearningBox";
+import { createStore } from "@/components/ui/store";
+import type { ReadingSpot } from "@/components/book/place";
+import { GenerateLesson, ReaderNextLesson, StartLearningBox } from "@/components/courses/StartLearningBox";
 import { LessonBuildProvider } from "@/components/courses/LessonBuild";
 import { LessonPreview } from "@/components/courses/LessonPreview";
 import { GlanceCard, type GlanceAsk } from "@/components/book/GlanceCard";
@@ -11,9 +13,11 @@ import type { ReaderHandle } from "@/components/reader/types";
 import { parseMarkdownResource } from "@/lib/shared/markdown-resource";
 import type { BookId } from "@/lib/shared/types";
 
+let pathname = "/learn";
 const pushMock = vi.fn();
 const replaceMock = vi.fn();
 vi.mock("next/navigation", () => ({
+  usePathname: () => pathname,
   useRouter: () => ({ push: pushMock, replace: replaceMock }),
 }));
 
@@ -23,6 +27,7 @@ let container: HTMLDivElement | null = null;
 const roots: ReturnType<typeof createRoot>[] = [];
 
 beforeEach(() => {
+  pathname = "/learn";
   pushMock.mockReset();
   replaceMock.mockReset();
   sessionStorage.clear();
@@ -67,6 +72,105 @@ const buildLesson = async () => {
 };
 
 describe("Learning companion", () => {
+  it("retains the opening on screen when the outline, continuation and full section plan arrive", async () => {
+    const { readable, writable } = new TransformStream();
+    const writer = writable.getWriter();
+    vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(new Response(readable, {
+      headers: { "Content-Type": "application/x-ndjson" },
+    }));
+    const dom = await mount(learning(h(StartLearningBox, { initialGoal: "Forecast sales" })));
+    const send = (line: object) => act(async () => writer.write(new TextEncoder().encode(JSON.stringify(line) + "\n")));
+    await act(async () => dom.querySelector("form")!.requestSubmit());
+    await send({ opening: { heading: "Winter", body: "Snow falls.\n\nDemand rises." } });
+    const first = dom.querySelector("article p");
+    expect(first?.textContent).toBe("Snow falls.");
+    expect(dom.textContent).not.toContain("1 of 1 sections");
+    await send({ opening: { heading: "Winter", body: "Snow falls.\n\nDemand rises.\n\nTry this." } });
+    await send({ outline: { course: "Forecasting", index: 0, approach: "project", project: "Build a forecast.", lessons: ["Coats", "Validation"], objectives: [] } });
+    expect(dom.textContent).toContain("Build a forecast.");
+    expect(dom.querySelector("footer button")).toBeNull();
+    await send({ headings: ["Winter", "Spring", "Summer"] });
+    expect(dom.querySelector("article p")).toBe(first);
+    expect(dom.querySelector("article")?.textContent).toContain("Try this.");
+    expect(dom.querySelector("footer")?.textContent).toContain("Spring");
+  });
+
+  it("prepares only one lesson ahead after publication and promotes its running stream without another request", async () => {
+    const { dom, send, fetcher } = await buildLesson();
+    const node = dom.querySelector("article")!.closest("main")!.parentElement!;
+    Object.defineProperties(node, { scrollHeight: { value: 1200 }, clientHeight: { value: 400 } });
+    const scroll = (top: number) => act(async () => {
+      node.scrollTop = top;
+      node.dispatchEvent(new Event("scroll"));
+    });
+    await send({ section: { index: 1, body: "Check." } }, { section: { index: 2, body: "Try." } });
+    await scroll(400);
+    expect(fetcher).toHaveBeenCalledTimes(1);
+    await scroll(199);
+    await send({ courseId: "course", resourceId: "first" });
+    expect(fetcher).toHaveBeenCalledTimes(1);
+    const { readable, writable } = new TransformStream();
+    const writer = writable.getWriter();
+    fetcher.mockResolvedValueOnce(new Response(readable, { headers: { "Content-Type": "application/x-ndjson" } }));
+    await scroll(200);
+    await scroll(500);
+    expect(fetcher).toHaveBeenCalledTimes(2);
+    expect(JSON.parse(String(fetcher.mock.calls[1][1]?.body))).toEqual({ courseId: "course", index: 1, preview: true });
+    await act(async () => {
+      for (const event of [
+        { outline: { course: "Forecasting", lessons: ["Seasonality", "Validation", "Project"], index: 1, objectives: [] } },
+        { headings: ["Compare", "Validate", "Try"] }, { section: { index: 0, body: "Use a holdout." } },
+      ]) await writer.write(new TextEncoder().encode(JSON.stringify(event) + "\n"));
+    });
+    expect(dom.querySelector("article")?.textContent).toContain("Winter coats");
+    expect(dom.textContent).not.toContain("Use a holdout.");
+    expect(dom.querySelector("footer")?.textContent).toContain("Preparing next lesson");
+    await act(async () => dom.querySelector<HTMLButtonElement>("footer > button:last-child")!.click());
+    expect(dom.querySelector("article")?.textContent).toContain("Use a holdout.");
+    expect(node.scrollTop).toBe(0);
+    expect(fetcher.mock.calls[1][1]?.signal?.aborted).toBe(false);
+    await act(async () => writer.write(new TextEncoder().encode('{"resourceId":"second","courseId":"course"}\n')));
+    expect(dom.textContent).toContain("Reviewed and saved");
+    expect(fetcher).toHaveBeenCalledTimes(2);
+    expect(sessionStorage.getItem("margo.lesson-request")).toBeNull();
+  });
+
+  it.each(["pause", "leave", "fail", "ready"])("handles %s while preparing from the full reader", async (action) => {
+    pathname = "/book/first";
+    const spot = createStore<ReadingSpot | null>(null);
+    const render = () => h(LessonBuildProvider, { children: h(ReaderNextLesson, {
+      courseId: "c", index: 1, source: "first", spot, label: "Next lesson",
+    }) });
+    const fetcher = vi.spyOn(globalThis, "fetch").mockImplementationOnce((_, init) => {
+      if (action === "ready") return Promise.resolve(Response.json({ resourceId: "second" }));
+      if (action === "fail") return Promise.resolve(Response.json({ error: "Failed" }, { status: 500 }));
+      return new Promise((_, reject) => init!.signal!.addEventListener("abort", () => reject(new Error("Stopped"))));
+    });
+    const dom = await mount(render());
+    const move = (fraction: number) => act(async () => spot.set({
+      position: { kind: "md", block: 3, offset: 0, fraction }, place: null,
+    }));
+    await move(0.2);
+    expect(fetcher).not.toHaveBeenCalled();
+    await move(0.25);
+    expect(fetcher).toHaveBeenCalledOnce();
+    expect(pushMock).not.toHaveBeenCalled();
+    if (action === "pause") await act(async () => dom.querySelector<HTMLButtonElement>('[aria-label="Pause next lesson"]')!.click());
+    if (action === "leave") {
+      pathname = "/";
+      await act(async () => roots.at(-1)!.render(render()));
+    }
+    await move(0.1);
+    await move(0.99);
+    expect(fetcher).toHaveBeenCalledOnce();
+    if (action === "ready") expect(dom.querySelector("a")?.getAttribute("href")).toBe("/book/second");
+    else if (action === "fail") expect(dom.textContent).toContain("Retry lesson");
+    else {
+      expect(fetcher.mock.calls[0][1]?.signal?.aborted).toBe(true);
+      expect(dom.textContent).toContain("Resume lesson");
+    }
+  });
+
   it("reveals a contiguous prefix, withdraws rejected prose, and lets the learner open at the current block", async () => {
     const { dom, send } = await buildLesson();
     const article = dom.querySelector("article")!;
@@ -94,7 +198,7 @@ describe("Learning companion", () => {
   it("waits for publication before building the requested next lesson, and lets the reader return", async () => {
     const { dom, send, fetcher } = await buildLesson();
     await send({ section: { index: 1, body: "Work a case." } }, { section: { index: 2, body: "Try this." } });
-    const next = () => dom.querySelector<HTMLButtonElement>("footer button:last-child")!.click();
+    const next = () => dom.querySelector<HTMLButtonElement>("footer > button:last-child")!.click();
     await act(async () => next());
     expect(dom.querySelector("main")?.textContent).toContain("Finishing");
     expect(fetcher).toHaveBeenCalledTimes(1);

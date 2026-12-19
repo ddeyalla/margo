@@ -10,12 +10,12 @@ import { bookHref } from "@/components/search/arrival";
 import { splitMarkdownBlocks } from "@/lib/shared/markdown-resource";
 import type { BookId } from "@/lib/shared/types";
 import type { LessonOutline } from "@/lib/shared/lesson-build";
-import { type Build, useLessonBuild } from "./LessonBuild";
+import { type Build, matchesLesson, PREPARE_NEXT_AT, useLessonBuild } from "./LessonBuild";
 
 const action = "press inline-flex shrink-0 items-center justify-center gap-2 rounded-md bg-accent px-3 py-2 text-body font-medium text-on-accent hover:bg-accent/90";
 const quiet = "press inline-flex shrink-0 items-center gap-1.5 rounded-md px-2 py-1.5 text-body font-medium text-fog hover:bg-tint hover:text-paper";
 
-function Contents({ outline, ready }: { outline: LessonOutline; ready: boolean }) {
+function Contents({ outline, ready, nextStatus }: { outline: LessonOutline; ready: boolean; nextStatus?: string }) {
   return (
     <ol className="space-y-1 text-body">
       {outline.lessons.map((title, i) => (
@@ -24,7 +24,9 @@ function Contents({ outline, ready }: { outline: LessonOutline; ready: boolean }
           <span className="pt-px text-label tabular-nums text-dim">{String(i + 1).padStart(2, "0")}</span>
           <span>{title}{i === outline.index && <span className="mt-1 flex items-center gap-1 text-caption font-medium text-dim">
             {ready ? <><Check className="size-3" />Ready</> : "Current lesson"}
-          </span>}</span>
+          </span>}{i === outline.index + 1 && nextStatus && (
+            <span className="mt-1 block text-caption font-medium text-dim">{nextStatus}</span>
+          )}</span>
         </li>
       ))}
     </ol>
@@ -51,7 +53,7 @@ function visibleBlock(view: HTMLElement) {
 }
 
 export function LessonPreview() {
-  const { build, start, pause, getScroll, saveScroll } = useLessonBuild();
+  const { build, start, pause, getScroll, saveScroll, prepare, ahead } = useLessonBuild();
   const router = useRouter();
   const view = useRef<HTMLDivElement>(null);
   const place = useRef<{ section: number; offset: number } | null>(null);
@@ -62,6 +64,8 @@ export function LessonPreview() {
   const result = build?.result;
   const next = outline ? outline.index + 1 : 0;
   const nextTitle = outline?.lessons[next];
+  const buffered = result?.courseId && matchesLesson(ahead, result.courseId, next) ? ahead : null;
+  const nextStatus = !buffered ? undefined : buffered.result ? "Ready" : buffered.progress ? "Preparing" : "Paused";
   const waiting = !!build && queued === build.request && !!nextTitle;
 
   useEffect(() => {
@@ -72,6 +76,21 @@ export function LessonPreview() {
       void start({ courseId: result.courseId, index: next });
     }
   }, [result, router, sections, start, waiting, next]);
+
+  // A partial draft can be much shorter than the finished chapter. Measure
+  // against the full page on publication and again when the reader scrolls.
+  useEffect(() => {
+    const node = view.current;
+    const courseId = result?.courseId;
+    if (!node || !courseId || !result || !nextTitle || waiting || !sections?.length) return;
+    const check = () => {
+      const travel = node.scrollHeight - node.clientHeight;
+      if (travel > 0 && node.scrollTop >= travel * PREPARE_NEXT_AT) prepare(courseId, next, result.resourceId);
+    };
+    check();
+    node.addEventListener("scroll", check);
+    return () => node.removeEventListener("scroll", check);
+  }, [next, nextTitle, result, waiting, prepare, sections]);
 
   // Restore after switching pages and when a retried request replays its saved sections.
   useLayoutEffect(() => {
@@ -93,7 +112,7 @@ export function LessonPreview() {
       const offset = shown[anchor.section]?.revising ? Math.max(0, anchor.offset) : anchor.offset;
       scroller.scrollTop += node.getBoundingClientRect().top - scroller.getBoundingClientRect().top - offset;
     }
-  }, [shown, getScroll, waiting]);
+  }, [shown, getScroll, waiting, outline]);
 
   const home = <Link href="/" className={quiet}><ArrowLeft className="size-4" />Library</Link>;
   if (!build) return (
@@ -104,6 +123,7 @@ export function LessonPreview() {
   );
   const { request, progress, error } = build;
   const title = outline?.lessons[outline.index] ?? ("goal" in request ? request.goal : `Lesson ${request.index + 1}`);
+  const openingOnly = sections?.length === 1 && !result;
   const pending = sections?.[shown.length];
   const corrections = shown.filter((s) => s.revising).length;
   const revised = shown.filter((s) => s.revised);
@@ -130,9 +150,11 @@ export function LessonPreview() {
         {home}
         <div role="status" className="order-last flex w-full items-center justify-center gap-2 text-center text-label text-fog sm:order-none sm:w-auto sm:flex-1">
           {progress && <Spinner />}
-          {result && <Check aria-hidden className="size-4 text-live" />}
-          <span>{status}</span>
-          {!!sections?.length && <span className="shrink-0 tabular-nums text-dim">
+          {buffered?.progress && <Spinner />}
+          {result && !buffered?.progress && <Check aria-hidden className="size-4 text-live" />}
+          <span>{buffered?.progress ? "Preparing next lesson" : buffered?.result ? "Next lesson ready" : status}</span>
+          {buffered?.progress && <button type="button" className={quiet} aria-label="Pause next lesson" onClick={pause}><Pause className="size-3.5" />Pause</button>}
+          {!buffered?.progress && !!sections?.length && !openingOnly && <span className="shrink-0 tabular-nums text-dim">
             {corrections ? `${corrections} to revise` : `${shown.length} of ${sections.length} sections`}
           </span>}
         </div>
@@ -143,8 +165,8 @@ export function LessonPreview() {
         {outline && (
           <aside className="hidden w-64 shrink-0 overflow-y-auto px-1 py-7 lg:block xl:w-72" aria-label="Course outline">
             <h2 className="mx-3 mb-4 text-callout font-semibold">{outline.course}</h2>
-            <Contents outline={outline} ready={!!result} />
-            <p className="mx-3 mt-5 text-label text-dim">New lessons start when you open them.</p>
+            <Contents outline={outline} ready={!!result} nextStatus={nextStatus} />
+            {nextTitle && <p className="mx-3 mt-5 text-label text-dim">Margo prepares one lesson ahead as you read.</p>}
           </aside>
         )}
         <div ref={view} className="min-w-0 flex-1 overflow-y-auto rounded-xl bg-page shadow-canvas [overflow-anchor:none]"
@@ -169,14 +191,16 @@ export function LessonPreview() {
               {outline && (
                 <details className="mb-6 border-b border-line pb-3 lg:hidden">
                   <summary className="flex cursor-pointer items-center justify-between gap-3 text-body text-fog">{outline.course}<ChevronDown className="size-4 shrink-0" /></summary>
-                  <div className="mt-3"><Contents outline={outline} ready={!!result} /></div>
+                  <div className="mt-3"><Contents outline={outline} ready={!!result} nextStatus={nextStatus} /></div>
                 </details>
               )}
               <div className="mb-3 flex flex-wrap items-center gap-2 text-label text-page-dim">
                 {outline ? <span>Lesson {outline.index + 1} of {outline.lessons.length}</span> : "Preparing your lesson"}
+                {outline?.approach && <span>· {{ explain: "Concept", guided: "Guided practice", project: "Project" }[outline.approach]}</span>}
                 {!!shown.length && !result && <span>· Draft · Text may change during review</span>}
               </div>
               <h1 className="text-large [overflow-wrap:anywhere]" data-draft-block="0">{title}</h1>
+              {outline?.project && <p className="mt-4 text-callout text-fog">{outline.project}</p>}
               {!!outline?.objectives.length && (
                 <ul className="mt-4 space-y-1 border-l-2 border-line-strong pl-4 text-callout text-fog">
                   {outline.objectives.map((goal) => <li key={goal}>{goal}</li>)}
@@ -211,14 +235,21 @@ export function LessonPreview() {
                   <div className="flex items-start gap-3">
                     <Spinner />
                     <div>
-                      <p className="text-callout font-medium text-paper">{pending ? `Writing “${pending.heading}”` : !shown.length ? "Your first section will appear here" : corrections ? "Revising the lesson" : "Checking the lesson"}</p>
-                      <p className="mt-1">{pending ? "The next section will appear here automatically." : !shown.length ? "You can browse the library while you wait. Choose View lesson to return." : "You can keep reading while Margo checks the examples and solutions."}</p>
+                      <p className="text-callout font-medium text-paper">{pending ? `Writing “${pending.heading}”` : !shown.length ? "Your first section will appear here" : openingOnly ? "Preparing the next section" : corrections ? "Revising the lesson" : "Checking the lesson"}</p>
+                      <p className="mt-1">{pending || openingOnly ? "The next section will appear here automatically." : !shown.length ? "You can browse the library while you wait. Choose View lesson to return." : "You can keep reading while Margo checks the examples and solutions."}</p>
                     </div>
                   </div>
                 )}
-                {nextTitle && !pending && !!shown.length && !stopped && (
+                {buffered && <div className="mt-5 flex flex-wrap items-center gap-2 text-label">
+                  <span>{buffered.result ? "Next lesson ready" : buffered.progress ? "Preparing next lesson" : buffered.error ? "Couldn’t prepare the next lesson. Choose Next to retry." : "Next lesson paused"}</span>
+                </div>}
+                {nextTitle && !openingOnly && !pending && !!shown.length && !stopped && (
                   <button type="button" className="mt-6 flex w-full items-center justify-between gap-4 border-t border-line pt-5 text-left"
-                    onClick={() => result?.courseId ? void start({ courseId: result.courseId, index: next }) : setQueued(request)}>
+                    onClick={() => {
+                      if (buffered?.result) router.push("/book/" + encodeURIComponent(buffered.result.resourceId));
+                      else if (result?.courseId) void start({ courseId: result.courseId, index: next });
+                      else setQueued(request);
+                    }}>
                     <span>Next lesson<span className="mt-1 block text-callout font-medium text-paper">{nextTitle}</span></span>
                     <ArrowRight className="size-4 shrink-0" />
                   </button>

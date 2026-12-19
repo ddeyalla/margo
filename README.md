@@ -1,6 +1,6 @@
 # Margo
 
-Start with a topic, a question or a link. Margo opens a first lesson and prepares each later lesson when you ask for it. You can also open a local EPUB or PDF. The tutor can use matching library excerpts and the links you provide. A topic alone can produce an AI explanation without external sources.
+Start with a topic, a question or a link. Margo shows the opening while it builds the course. Once a lesson is reviewed and you’ve read a quarter of it, Margo prepares the next one using your tutor. You can pause this work or choose **Next lesson** to see the draft. You can also open a local EPUB or PDF. The tutor can use matching library excerpts and the links you provide. A topic alone can produce an AI explanation without external sources.
 
 Find recent work under **Continue learning**. Use **Books**, **Courses** and **Saved** to browse the library. Choose **Test my understanding** in a lesson for an optional check. The tutor writes and checks new questions on demand. You can keep reading while it works.
 

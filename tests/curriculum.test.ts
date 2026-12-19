@@ -31,6 +31,16 @@ const tutor = (...replies: unknown[]) => {
 };
 
 describe("Design a curriculum for the learner's goal", () => {
+  it("validates lesson approaches and keeps the shared project for later chapters", () => {
+    const unit = { ...lesson, approach: "project" };
+    const project = "Build and test a readable poster.";
+    expect(parseCurriculum(JSON.stringify({ ...outline, units: [unit] }), input)).toMatch(/brief/);
+    expect(parseCurriculum(JSON.stringify({ ...outline, project, units: [unit] }), input))
+      .toMatchObject({ project, units: [{ approach: "project" }] });
+    expect(parseCurriculum(JSON.stringify({ ...outline, units: [{ ...lesson, approach: "invalid" }] }), input))
+      .toMatch(/approach/);
+  });
+
   it("keeps a single question together and honors an explicit starting level", async () => {
     const model = tutor(outline);
     const result = await designCurriculum(input, model, new AbortController().signal);

@@ -7,8 +7,8 @@ import { pooled } from "../tutor/structured";
 import type { Provider } from "../tutor/types";
 import { designCurriculum, parseCurriculum, type CurriculumInput } from "./curriculum";
 import {
-  parseLessonPlan, parseWrittenSection, planLesson, reviewLesson, writeSection,
-  type LessonContext, type LessonPlan, type WrittenSection,
+  extendOpening, parseOpening, parseLessonPlan, parseWrittenSection, planLesson, reviewLesson, startTeaching, writeSection,
+  type FirstSection, type LessonContext, type LessonPlan, type WrittenSection,
 } from "./teaching";
 
 type Tutor = { provider: Provider; model: string | null };
@@ -42,20 +42,57 @@ async function readDraft<T>(file: string) {
   }
 }
 
-export async function prepareCurriculum(input: CurriculumInput, tutor: Tutor, dataDir: string, signal: AbortSignal) {
+export async function prepareCurriculum(
+  input: CurriculumInput, tutor: Tutor, dataDir: string, signal: AbortSignal,
+  preview?: (event: LessonPreviewEvent) => void,
+) {
   const id = key(tutor, input);
   const file = checkpoint(dataDir, id);
   return serializedFile(file, async () => {
     signal.throwIfAborted();
     const owner = randomUUID();
-    const saved = await readDraft<{ text: string }>(file);
+    const saved = await readDraft<{ text?: string; opening?: unknown }>(file);
     let text = typeof saved?.text === "string" ? saved.text : "";
     const cached = text && parseCurriculum(text, input);
-    const outline = typeof cached === "string"
-      ? await designCurriculum(input, tutor, signal, (reply) => { text = reply; })
-      : cached;
-    await writeFileAtomic(file, JSON.stringify({ owner, text }));
-    return { ...outline, outlineKey: id + "." + owner };
+    const early = preview && !input.requiredSources?.length;
+    let first = early && saved?.opening ? parseOpening(JSON.stringify(saved.opening)) : undefined;
+    const save = () => writeFileAtomic(file, JSON.stringify({
+      owner, text, opening: first && { heading: first.heading, ...first.section },
+    }));
+    if (typeof cached !== "string") {
+      // Wait for the lesson checkpoint before displaying anything. The reviewer
+      // may already have superseded or rejected the original opening.
+      await save();
+      return { ...cached, first, outlineKey: id + "." + owner };
+    }
+
+    // Supplied sources need the planner's selected excerpts. For a plain
+    // topic, spend the outline wait teaching. Never delay a faster outline.
+    const stop = new AbortController();
+    const openingSignal = AbortSignal.any([signal, stop.signal]);
+    const teach = async () => {
+      const opening = first ?? await startTeaching(input.goal, input.depth, tutor, openingSignal);
+      if (!opening || openingSignal.aborted) return;
+      const show = (value: FirstSection) => {
+        first = value;
+        preview?.({ opening: { heading: value.heading, body: value.section.body } });
+      };
+      show(opening);
+      if (saved?.opening) return;
+      const extended = await extendOpening(opening, input.goal, tutor, openingSignal);
+      if (extended && !openingSignal.aborted) show(extended);
+    };
+    if (early) void teach().catch(() => {
+      if (!openingSignal.aborted) console.warn("Continuing with the lesson planner.");
+    });
+    try {
+      const outline = await designCurriculum(input, tutor, signal, (reply) => { text = reply; });
+      signal.throwIfAborted();
+      return { ...outline, first, outlineKey: id + "." + owner };
+    } finally {
+      stop.abort();
+      if (text || first) await save();
+    }
   });
 }
 
@@ -71,9 +108,10 @@ export async function generateLesson(
   dataDir: string,
   progress?: Progress,
   preview?: (event: LessonPreviewEvent) => void,
+  first?: FirstSection,
 ) {
   const { course, index, excerpts } = context;
-  const id = key(context, [course.goal, course.name, course.depth, course.units.map((u) => u.title), index, course.units[index], excerpts]);
+  const id = key(context, [course.goal, course.name, course.depth, course.units.map((u) => u.title), index, course.units[index], excerpts, ...(course.project ? [course.project] : [])]);
   const file = checkpoint(dataDir, id);
   return serializedFile(file, async () => {
     const owner = randomUUID();
@@ -85,9 +123,9 @@ export async function generateLesson(
     const parsed = saved?.plan && parseLessonPlan(JSON.stringify(saved.plan));
     const resume = parsed && typeof parsed !== "string" ? parsed : null;
     progress?.(resume ? "Resuming the lesson…" : "Planning examples and practice…");
-    // The opening has one home, alongside the other sections. A revision must
-    // never leave a stale copy embedded in the plan or in future writer prompts.
-    const { opening, ...plan } = resume ?? await planLesson(ctx);
+    if (!resume && first) preview?.({ opening: { heading: first.heading, body: first.section.body } });
+    // Only the lesson checkpoint owns revisions. Keep the original prose out of the saved plan.
+    const { opening, ...plan } = resume ?? await planLesson(ctx, first);
     const sections = plan.sections.map((_, i) => {
       if (!resume && i === 0 && opening) return opening;
       const item = resume && saved?.sections?.[i];

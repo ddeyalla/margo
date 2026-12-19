@@ -34,7 +34,7 @@ import { BookHeader, READ_ALOUD_SHORTCUT, SPOTLIGHT_SHORTCUT, TOC_SHORTCUT } fro
 import { ErrorBanner, Toast, useToast } from "./FloatingMessages";
 import { LazyEpubReader, LazyMarkdownReader, LazyPdfReader } from "./LazyReader";
 import Link from "next/link";
-import { GenerateLesson } from "@/components/courses/StartLearningBox";
+import { ReaderNextLesson } from "@/components/courses/StartLearningBox";
 import { useNoticeExit } from "./noticeExit";
 import type { PlaceStore, ReadingSpot } from "./place";
 import { FocusClock } from "./FocusSession";
@@ -666,7 +666,7 @@ export function BookWorkspace({
                       {!lesson.sharedResource && next < (lesson.unitCount ?? 0) && (
                         lesson.nextResourceId
                           ? <Link className="rounded-md bg-panel-raised px-3 py-1.5 font-medium text-paper shadow-chip hover:bg-panel-hover" href={`/book/${lesson.nextResourceId}`}>{stacked ? "Next →" : "Next lesson →"}</Link>
-                          : <GenerateLesson courseId={lesson.id} index={next} label={stacked ? "Next →" : "Next lesson →"} />
+                          : <ReaderNextLesson spot={spot} source={book.id} courseId={lesson.id} index={next} label={stacked ? "Next →" : "Next lesson →"} />
                       )}
                     </nav>
                   )}

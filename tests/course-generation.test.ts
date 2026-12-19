@@ -52,6 +52,112 @@ function setup(opening?: unknown, acceptedWrite = 4) {
 }
 
 describe("Resumable lesson publication", () => {
+  it("teaches during curriculum design and carries the extended opening through planning and review", async () => {
+    const { tutor, writes } = setup(undefined, 1);
+    const original = tutor.run;
+    const opening = { heading: "A smaller base", body: "Pick a price.\n\nHalve it.", glances: [] };
+    const extra = { body: "Would another half restore it?\n\nCheck by doubling.", glances: [] };
+    const full = opening.body + "\n\n" + extra.body;
+    const outlineReady = Promise.withResolvers<void>();
+    const events: LessonPreviewEvent[] = [];
+    let reviewed = false;
+    tutor.run = async function* (turn, signal) {
+      const [task, json] = turn.messages[0].content.split("\n");
+      expect(turn.model).toBe("gpt-6.3-astra");
+      if (task === "COURSE_OUTLINE_TASK") await outlineReady.promise;
+      if (task === "LESSON_OPENING_TASK" || task === "LESSON_GUIDED_TASK") {
+        yield { type: "text", delta: JSON.stringify(task === "LESSON_OPENING_TASK" ? opening : extra) };
+        return;
+      }
+      if (task === "LESSON_PLAN_TASK") expect(JSON.parse(json).firstSection.section.body).toBe(full);
+      if (task === "LESSON_REVIEW_TASK") {
+        expect(JSON.parse(json).sections[0].body).toBe(full);
+        reviewed = true;
+      }
+      yield* original(turn, signal);
+    };
+    const options = {
+      dataDir, booksDir: null, notesDir: null, synthesizeProvider: tutor, synthesizeModel: "gpt-6.3-astra",
+      onPreview: (event: LessonPreviewEvent) => {
+        events.push(event);
+        if ("opening" in event && event.opening.body === full) outlineReady.resolve();
+      },
+    };
+    const draft = await draftCourseOutline(input, options);
+    expect(events).toEqual([opening.body, full].map((body) => ({ opening: { heading: opening.heading, body } })));
+    expect((await readCourses(dataDir)).courses).toHaveLength(0);
+    await createAndCompileCourse(draft, options);
+    expect(reviewed).toBe(true);
+    expect(writes).toEqual([0, 1, 1]);
+    expect(events).toContainEqual({ headings: [opening.heading, "worked", "transfer"] });
+  });
+
+  it("never replays a rejected early opening from the curriculum checkpoint on retry", async () => {
+    const { tutor } = setup();
+    const original = tutor.run;
+    const shown = Promise.withResolvers<void>();
+    const events: LessonPreviewEvent[] = [];
+    let retry = false;
+    tutor.run = async function* (turn, signal) {
+      const task = turn.messages[0].content.split("\n")[0];
+      if (task === "COURSE_OUTLINE_TASK") await shown.promise;
+      if (task === "LESSON_GUIDED_TASK") return;
+      if (task === "LESSON_OPENING_TASK") {
+        yield { type: "text", delta: JSON.stringify({ heading: "Start", body: "Stale opening.\n\nIncorrect base.", glances: [] }) };
+        return;
+      }
+      if (task === "LESSON_REVIEW_TASK") {
+        yield { type: "text", delta: JSON.stringify({ repairs: retry ? [] : [{ index: 0, feedback: "Fix the base." }] }) };
+        return;
+      }
+      if (task === "LESSON_SECTION_TASK" && !retry && JSON.parse(turn.messages[0].content.split("\n")[1]).feedback) {
+        throw new Error("Interrupted repair");
+      }
+      yield* original(turn, signal);
+    };
+    const options = {
+      dataDir, booksDir: null, notesDir: null, synthesizeProvider: tutor,
+      onPreview: (event: LessonPreviewEvent) => {
+        events.push(event);
+        if ("opening" in event) shown.resolve();
+      },
+    };
+    const run = async () => createAndCompileCourse(await draftCourseOutline(input, options), options);
+    await expect(run()).rejects.toThrow("Interrupted repair");
+    expect(JSON.stringify(events)).toContain("Stale opening");
+    events.length = 0;
+    retry = true;
+    await run();
+    expect(JSON.stringify(events)).not.toContain("Stale opening");
+    expect(events).toContainEqual({ revising: [0] });
+    expect(events).toContainEqual({ section: { index: 0, body: expect.stringContaining("Section 0") } });
+  });
+
+  it("cancels a slow opening without waiting or showing late text", async () => {
+    const { tutor } = setup();
+    const original = tutor.run;
+    const hold = Promise.withResolvers<void>();
+    let cancelled = false;
+    tutor.run = async function* (turn, signal) {
+      if (turn.messages[0].content.startsWith("LESSON_OPENING_TASK")) {
+        signal.addEventListener("abort", () => { cancelled = true; });
+        await hold.promise;
+        yield { type: "text", delta: JSON.stringify({ heading: "Late", body: "Too late.\n\nIgnored.", glances: [] }) };
+        return;
+      }
+      yield* original(turn, signal);
+    };
+    const events: LessonPreviewEvent[] = [];
+    const draft = await draftCourseOutline(input, {
+      dataDir, booksDir: null, synthesizeProvider: tutor, onPreview: (event) => events.push(event),
+    });
+    expect(cancelled).toBe(true);
+    expect(draft.first).toBeUndefined();
+    hold.resolve();
+    await new Promise((resolve) => setImmediate(resolve));
+    expect(events).toEqual([]);
+  });
+
   it("previews a validated opening before writers finish and reviews it with the other sections", async () => {
     const opening = { body: "An item loses half its value.\n\nThe original price is twice what remains.", glances: [] };
     const { run, tutor, writes } = setup(opening);

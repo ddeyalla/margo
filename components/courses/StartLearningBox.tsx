@@ -1,10 +1,13 @@
 "use client";
 
+import { useEffect } from "react";
+import type { PlaceStore } from "@/components/book/place";
+import { useStore } from "@/components/ui/store";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { ArrowRight, X } from "lucide-react";
 import { Spinner } from "@/components/ui";
-import { useLessonBuild } from "./LessonBuild";
+import { matchesLesson, PREPARE_NEXT_AT, useLessonBuild } from "./LessonBuild";
 
 export function StartLearningBox({ initialGoal = "" }: { initialGoal?: string }) {
   const router = useRouter();
@@ -48,21 +51,44 @@ export function StartLearningBox({ initialGoal = "" }: { initialGoal?: string })
   );
 }
 
-export function GenerateLesson({ courseId, index, label }: { courseId: string; index: number; label: string }) {
+interface LessonLink {
+  courseId: string;
+  index: number;
+  label: string;
+}
+
+/** Only the reader subscribes to the threshold. Browsing a course list never starts a lesson. */
+export function ReaderNextLesson({ spot, source, ...link }: LessonLink & { spot: PlaceStore; source: string }) {
+  const { prepare, build } = useLessonBuild();
+  const reached = useStore(spot, (value) => (value?.position.fraction ?? 0) >= PREPARE_NEXT_AT);
+  const { courseId, index } = link;
+  useEffect(() => {
+    if (reached && !build?.progress) prepare(courseId, index, source);
+  }, [reached, build?.progress, courseId, index, source, prepare]);
+  return <GenerateLesson {...link} />;
+}
+
+export function GenerateLesson({ courseId, index, label }: LessonLink) {
   const router = useRouter();
-  const { build, start } = useLessonBuild();
-  const same = build && "courseId" in build.request && build.request.courseId === courseId && build.request.index === index;
+  const { build, start, ahead, pause } = useLessonBuild();
+  const same = matchesLesson(build, courseId, index);
+  const buffered = matchesLesson(ahead, courseId, index) ? ahead : null;
   const action = "press rounded-md bg-panel-raised px-3 py-1.5 text-body font-medium text-paper shadow-chip hover:bg-panel-hover";
-  if (same && build.result) return <Link className={action} href={`/book/${build.result.resourceId}`}>{label}</Link>;
+  const ready = same ? build?.result : buffered?.result;
+  if (ready) return <Link className={action} href={`/book/${ready.resourceId}`}>{label}</Link>;
   if (build?.progress || same) return (
     <Link className={action} href="/learn">
-      {same ? build.progress ? "View lesson in progress" : "Resume lesson" : "View active lesson"}
+      {same ? build?.progress ? "View lesson in progress" : "Resume lesson" : "View active lesson"}
     </Link>
   );
   return (
-    <button type="button" onClick={() => {
-      void start({ courseId, index });
-      router.push("/learn");
-    }} className={action}>{label}</button>
+    <span className="inline-flex flex-wrap items-center gap-2">
+      {buffered?.progress && <button type="button" className="press text-label text-fog hover:text-paper" onClick={pause}
+        aria-label="Pause next lesson" title={buffered.progress}>Preparing next · Pause</button>}
+      <button type="button" className={action} onClick={() => {
+        void start({ courseId, index });
+        router.push("/learn");
+      }}>{buffered?.error ? "Retry lesson" : buffered && !buffered.progress ? "Resume lesson" : label}</button>
+    </span>
   );
 }
