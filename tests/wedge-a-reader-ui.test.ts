@@ -40,17 +40,28 @@ const mount = async (element: ReturnType<typeof h>) => {
   return container;
 };
 
-describe("Wedge A Slice A1 — StartLearningBox, GlanceCard gate, and MarkdownReader interactions", () => {
-  it("renders StartLearningBox targeting /plan with query input q", async () => {
+describe("Learning companion", () => {
+  it("opens the first lesson directly and keeps the topic on failure", async () => {
+    const fetcher = vi.spyOn(globalThis, "fetch")
+      .mockResolvedValueOnce(Response.json({ error: "Check your tutor" }, { status: 422 }))
+      .mockResolvedValueOnce(Response.json({ resourceId: "abc" }));
     const dom = await mount(h(StartLearningBox));
-    const form = dom.querySelector("form");
-    const input = dom.querySelector<HTMLInputElement>('input[name="q"]');
-    expect(form?.getAttribute("action")).toBe("/plan");
-    expect(input).not.toBeNull();
-    expect(input?.placeholder).toContain("Enter a topic or paste links");
+    const form = dom.querySelector("form")!;
+    const input = dom.querySelector("input")!;
+    expect(dom.querySelectorAll("input")).toHaveLength(1);
+    input.value = "How does attention work?";
+    await act(async () => form.requestSubmit());
+    expect(fetcher).toHaveBeenCalledWith("/api/courses/compile", expect.objectContaining({
+      body: JSON.stringify({ goal: input.value }),
+    }));
+    expect(dom.textContent).toContain("Check your tutor");
+    expect(input.value).toBe("How does attention work?");
+    expect(pushMock).not.toHaveBeenCalled();
+    await act(async () => form.requestSubmit());
+    expect(pushMock).toHaveBeenCalledWith("/book/abc");
   });
 
-  it("reveals background Glances immediately and gates core Glances behind Space or click", async () => {
+  it("reveals core and background definitions immediately", async () => {
     vi.spyOn(globalThis, "fetch").mockResolvedValue(new Response("ok", { status: 200 }));
     const rect = { top: 40, left: 40, width: 60, height: 18 };
 
@@ -73,12 +84,7 @@ describe("Wedge A Slice A1 — StartLearningBox, GlanceCard gate, and MarkdownRe
         "An attention algorithm that stores KV cache in fixed-size virtual memory blocks.\nExample: Mapping logical token blocks to physical GPU pages.\nKind: core",
     };
     const coreDom = await mount(h(GlanceCard, { bookId: "a".repeat(40), ask: coreAsk }));
-    expect(coreDom.textContent).toContain("Predict its meaning first");
-    expect(coreDom.textContent).not.toContain("fixed-size virtual memory blocks");
-
-    await act(async () => {
-      window.dispatchEvent(new KeyboardEvent("keydown", { key: " ", code: "Space", bubbles: true }));
-    });
+    expect(coreDom.textContent).not.toContain("Predict its meaning first");
     expect(coreDom.textContent).toContain("fixed-size virtual memory blocks");
   });
 

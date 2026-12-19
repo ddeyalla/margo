@@ -2,7 +2,8 @@ import { mkdtemp, readdir, readFile, rm } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { createAndCompileCourse, draftCourseOutline } from "@/lib/server/course-compiler";
+import { createAndCompileCourse, draftCourseOutline, openLesson } from "@/lib/server/course-compiler";
+import { readCourses } from "@/lib/server/courses/store";
 import { readResourcePayload } from "@/lib/server/resources";
 import { importResource } from "@/lib/server/scrape";
 import { readBookState } from "@/lib/server/store";
@@ -64,7 +65,6 @@ const loadUnitArtifacts = async (course: Course, dataDir: string): Promise<Compi
       citations,
       glances,
       quiz,
-      predictionPrompt: unit.predictionPrompt,
     });
   }
   return artifacts;
@@ -119,11 +119,10 @@ describe("Course Quality Evaluator — Negative control & benchmark suite", () =
         unitIndex: 0,
         title: brokenCourse.units[0].title,
         resourceId: brokenCourse.units[0].unitResourceId,
-        bodyMarkdown: brokenBody,
+        bodyMarkdown: "> Learner depth: Advanced.\n" + brokenBody,
         citations: [],
         glances: { "core mechanism": "Kind: core\nCore concept in ... tested in the end-of-unit check." },
-        quiz: null,
-        predictionPrompt: brokenCourse.units[0].predictionPrompt,
+        quiz: { chapter: "Broken", questions: [], attempts: [], createdAt: "" },
       },
       {
         unitIndex: 1,
@@ -133,7 +132,6 @@ describe("Course Quality Evaluator — Negative control & benchmark suite", () =
         citations: [],
         glances: {},
         quiz: null,
-        predictionPrompt: brokenCourse.units[1].predictionPrompt,
       },
     ]);
 
@@ -144,12 +142,12 @@ describe("Course Quality Evaluator — Negative control & benchmark suite", () =
     expect(failedIds).toContain("no_boilerplate_slop");
     expect(failedIds).toContain("substantive_word_floor");
     expect(failedIds).toContain("unit_distinctness");
-    expect(failedIds).toContain("grounded_prediction_prompt");
+    expect(failedIds).toContain("clean_lesson_copy");
     expect(failedIds).toContain("useful_glances");
     expect(failedIds).toContain("grounded_unit_quiz");
   });
 
-  it("Benchmark 1: URL pasted directly into Goal box (HuggingFace Space) scrapes raw README and compiles distinct substantive units", async () => {
+  it("Benchmark 1: URL pasted directly into Goal box (HuggingFace Space) scrapes raw README and keeps a short article together", async () => {
     const dataDir = await makeTempDir("margo-eval-hf-");
     const hfReadme = [
       "---",
@@ -197,10 +195,10 @@ describe("Course Quality Evaluator — Negative control & benchmark suite", () =
       dataDir,
       booksDir: null,
       notesDir: null,
-      compileAllNow: true,
       now: new Date("2026-04-01T10:05:00Z"),
     });
 
+    expect(course.units).toHaveLength(1);
     const artifacts = await loadUnitArtifacts(course, dataDir);
     const report = evaluateCompiledCourse(course, artifacts, { requireSources: true });
     expect(report.failedGates, JSON.stringify(report.failedGates, null, 2)).toEqual([]);
@@ -208,7 +206,7 @@ describe("Course Quality Evaluator — Negative control & benchmark suite", () =
     expect(report.score).toBe(100);
   });
 
-  it("Benchmark 2: Topic with multi-section local resources skips copyright/frontmatter and builds distinct units", async () => {
+  it("Benchmark 2: Topic with multi-section local resources skips copyright/frontmatter without padding a short article", async () => {
     const dataDir = await makeTempDir("margo-eval-llm-");
 
     await importResource(
@@ -252,10 +250,10 @@ describe("Course Quality Evaluator — Negative control & benchmark suite", () =
       dataDir,
       booksDir: null,
       notesDir: null,
-      compileAllNow: true,
       now: new Date("2026-04-01T10:05:00Z"),
     });
 
+    expect(course.units).toHaveLength(1);
     const artifacts = await loadUnitArtifacts(course, dataDir);
     const report = evaluateCompiledCourse(course, artifacts, { requireSources: true });
     expect(report.failedGates, JSON.stringify(report.failedGates, null, 2)).toEqual([]);
@@ -370,13 +368,17 @@ describe("Course Quality Evaluator — Negative control & benchmark suite", () =
       dataDir,
       booksDir: null,
       notesDir: null,
-      compileAllNow: true,
       synthesizeProvider: mockProvider,
       now: new Date("2026-04-01T10:05:00Z"),
     });
 
-    const artifacts = await loadUnitArtifacts(course, dataDir);
-    const report = evaluateCompiledCourse(course, artifacts, { requireSources: false });
+    expect(course.units[1].unitResourceId).toBeUndefined();
+    for (let i = 1; i < course.units.length; i++) {
+      await openLesson(course.id, i, { dataDir, booksDir: null, notesDir: null, synthesizeProvider: mockProvider });
+    }
+    const [complete] = (await readCourses(dataDir)).courses;
+    const artifacts = await loadUnitArtifacts(complete, dataDir);
+    const report = evaluateCompiledCourse(complete, artifacts, { requireSources: false });
     expect(report.failedGates, JSON.stringify(report.failedGates, null, 2)).toEqual([]);
     expect(report.passedAllGates).toBe(true);
     expect(report.score).toBe(100);

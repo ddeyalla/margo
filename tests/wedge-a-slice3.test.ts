@@ -1,13 +1,15 @@
 import { mkdtemp, readFile, rm } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
-import { afterEach, describe, expect, it } from "vitest";
-import { createAndCompileCourse, draftCourseOutline } from "@/lib/server/course-compiler";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { createAndCompileCourse, draftCourseOutline, openLesson } from "@/lib/server/course-compiler";
+import { POST } from "@/app/api/courses/compile/route";
+import { importResource } from "@/lib/server/scrape";
 import { readCourses } from "@/lib/server/courses/store";
 import { readResourcePayload } from "@/lib/server/resources";
 import { readBookState } from "@/lib/server/store";
 import { tutorSystemForDepth } from "@/lib/server/tutor/prompt";
-import { depthGuidance, scorePreCheck, unitBudget } from "@/lib/shared/courses";
+import { depthGuidance, unitBudget } from "@/lib/shared/courses";
 import { earnCardsFromQuizAttempt, shouldEarnCard } from "@/lib/shared/earned-cards";
 import type { ChapterQuiz } from "@/lib/shared/quiz";
 
@@ -20,13 +22,52 @@ const makeTempDir = async (prefix: string) => {
 };
 
 afterEach(async () => {
+  vi.unstubAllEnvs();
+  vi.restoreAllMocks();
   while (tempDirs.length) {
     const dir = tempDirs.pop()!;
     await rm(dir, { recursive: true, force: true });
   }
 });
 
-describe("Wedge A Slice A3 — Depth/Duration budgets, Pre-Check, and Earned-Only cards", () => {
+describe("Lesson creation", () => {
+  it("accepts one topic, uses the saved outline for later opens, and refuses arbitrary drafts", async () => {
+    const dataDir = await makeTempDir("margo-lesson-api-");
+    vi.stubEnv("DATA_DIR", dataDir);
+    vi.stubEnv("BOOKS_DIR", "");
+    vi.stubEnv("NOTES_DIR", "");
+    const send = (body: unknown) => POST(new Request("http://localhost/api/courses/compile", {
+      method: "POST", body: JSON.stringify(body),
+    }));
+    expect((await send({ draft: { name: "Fake", units: [{}] } })).status).toBe(400);
+    expect((await send({ goal: " " })).status).toBe(400);
+    expect((await send({ goal: "a".repeat(601) })).status).toBe(400);
+    expect((await send({ courseId: "missing", index: -1 })).status).toBe(400);
+    const log = vi.spyOn(console, "error").mockImplementation(() => {});
+    const failed = await send({ goal: "Unmatched topic" });
+    expect(failed.ok).toBe(false);
+    expect((await readCourses(dataDir)).courses).toHaveLength(0);
+    log.mockRestore();
+
+    await importResource({
+      title: "Attention mechanisms", publishedAt: "2026-01-01",
+      markdown: "# Attention mechanisms\n\n## Attention weights\n\n" +
+        "Attention scores compare a query with the keys of the tokens in its context. " +
+        "Softmax turns these scores into weights that sum to one. The output is the weighted sum of the values. " +
+        "The keys determine which positions matter while the values carry the information that can move between positions. " +
+        "A causal mask prevents the model from using information from future tokens during training. ".repeat(40),
+    }, { dataDir, indexForSearch: false });
+    const created = await send({ goal: "Attention mechanisms" });
+    expect(created.status).toBe(201);
+    const result = await created.json();
+    const [course] = (await readCourses(dataDir)).courses;
+    expect(course.units).toHaveLength(1);
+    expect(result.resourceId).toBe(course.units[0].unitResourceId);
+    expect(await (await send({ courseId: course.id, index: 0 })).json()).toEqual(result);
+  });
+});
+
+describe("Course budgets and earned cards", () => {
   it("computes deterministic word-count budgets and depth guidance", () => {
     const sprint15 = unitBudget("sprint", 15);
     const deep45 = unitBudget("deep", 45);
@@ -36,13 +77,6 @@ describe("Wedge A Slice A3 — Depth/Duration budgets, Pre-Check, and Earned-Onl
     expect(depthGuidance("beginner")).toContain("Beginner");
     expect(depthGuidance("advanced")).toContain("Advanced");
     expect(tutorSystemForDepth("advanced")).toContain("edge cases");
-  });
-
-  it("scores the 3-question Pre-Check into beginner, intermediate, or advanced", () => {
-    expect(scorePreCheck([{ correct: false }, { correct: false }, { correct: false }])).toBe("beginner");
-    expect(scorePreCheck([{ correct: true }, { correct: false }, { correct: false }])).toBe("beginner");
-    expect(scorePreCheck([{ correct: true }, { correct: true }, { correct: false }])).toBe("intermediate");
-    expect(scorePreCheck([{ correct: true }, { correct: true }, { correct: true }])).toBe("advanced");
   });
 
   it("enforces the Earned-Only card creation rule", () => {
@@ -134,7 +168,7 @@ describe("Wedge A Slice A3 — Depth/Duration budgets, Pre-Check, and Earned-Onl
 });
 
 describe("Wedge A Slice A3 — Structured draft & Unit-1-first parallel Pareto compiler", () => {
-  it("pre-validates URLs, rejects paywalls, compiles Unit 1 with citations, Glances, quiz, and Obsidian mirror", async () => {
+  it("pre-validates URLs, rejects paywalls, compiles Unit 1 with citations, Glances, and Obsidian mirror, then opens later lessons on demand", async () => {
     const dataDir = await makeTempDir("margo-a3-data-");
     const notesDir = await makeTempDir("margo-a3-notes-");
 
@@ -205,13 +239,12 @@ describe("Wedge A Slice A3 — Structured draft & Unit-1-first parallel Pareto c
     expect(draft.rejectedSources).toHaveLength(1);
     expect(draft.rejectedSources[0].url).toContain("paywalled");
     expect(draft.units.length).toBeGreaterThanOrEqual(2);
-    expect(draft.units[0].predictionPrompt).toBeTruthy();
+    expect(draft.units[0].predictionPrompt).toBeUndefined();
 
     const { course, unit1ResourceId } = await createAndCompileCourse(draft, {
       dataDir,
       booksDir: null,
       notesDir,
-      compileAllNow: true,
       now: new Date("2026-04-01T10:05:00Z"),
     });
 
@@ -219,11 +252,11 @@ describe("Wedge A Slice A3 — Structured draft & Unit-1-first parallel Pareto c
     expect(course.units[0].unitResourceId).toBe(unit1ResourceId);
     expect(course.units[0].status).toBe("ready");
 
-    // Verify courses.json persisted the Course and all units are ready
+    // Only the first lesson is generated.
     const stored = await readCourses(dataDir);
     expect(stored.courses.some((c) => c.id === course.id)).toBe(true);
 
-    // Verify compiled Unit 1 .md resource has citations and freshness bridge note
+    // The compiled lesson has its own library entry.
     const unit1Book = course.books.find((b) => b.bookId === unit1ResourceId);
     expect(unit1Book).toBeTruthy();
 
@@ -232,11 +265,10 @@ describe("Wedge A Slice A3 — Structured draft & Unit-1-first parallel Pareto c
     const glanceJson = JSON.parse(await readFile(glancePath, "utf8")) as Record<string, string>;
     expect(Object.values(glanceJson).some((g) => g.startsWith("Kind: core"))).toBe(true);
 
-    // Verify pre-written Unit quiz is stored in BookState
     const bookState = await readBookState(unit1ResourceId, dataDir);
-    expect(bookState.quizzes).toHaveLength(1);
-    expect(bookState.quizzes[0].questions.length).toBeGreaterThanOrEqual(3);
-    expect(bookState.quizzes[0].questions.some((q) => q.kind === "why")).toBe(true);
+    expect(bookState.quizzes).toHaveLength(0);
+    expect(stored.courses[0].units[1].status).toBe("pending");
+    expect(stored.courses[0].units[1].unitResourceId).toBeUndefined();
 
     // Verify Obsidian mirror was written to NOTES_DIR/Courses/<Course>/01-*.md
     const mirrorFolder = path.join(notesDir, "Courses", course.name);
@@ -245,7 +277,16 @@ describe("Wedge A Slice A3 — Structured draft & Unit-1-first parallel Pareto c
     expect(mirroredFiles.some((f) => f.startsWith("01-") && f.endsWith(".md"))).toBe(true);
     const mirroredText = await readFile(path.join(mirrorFolder, mirroredFiles[0]), "utf8");
     expect(mirroredText).toContain("Generated by Margo, don't edit");
-    expect(mirroredText).toContain("Updated since 2022");
+    // Dates alone cannot establish that one source corrects another.
+    expect(mirroredText).not.toContain("Updated since 2022");
+    expect(mirroredText).not.toContain("Learner depth:");
+    expect(mirroredFiles).toHaveLength(1);
+    const options = { dataDir, booksDir: null, notesDir };
+    const [second, again] = await Promise.all([openLesson(course.id, 1, options), openLesson(course.id, 1, options)]);
+    expect(second).toBe(again);
+    expect(second).not.toBe(unit1ResourceId);
+    expect((await readCourses(dataDir)).courses[0].units[1].unitResourceId).toBe(second);
+    await expect(openLesson(course.id, 999, options)).rejects.toThrow("unavailable");
 
     // Verify readResourcePayload loads citations cleanly for Unit 1
     const unitSlugDir = (await readdir(path.join(dataDir, "resources"))).find((d) => d.includes("unit-01"));

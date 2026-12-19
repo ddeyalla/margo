@@ -71,11 +71,8 @@ export const coursesForBook = async (bookId: BookId): Promise<CourseContext[]> =
               unitIndex,
               unitCount: course.units.length,
               unitTitle: unit.title,
-              unitConcepts: unit.concepts,
-              ...(unit.predictionPrompt ? { predictionPrompt: unit.predictionPrompt } : {}),
-              ...(unit.predictionAnswerHint ? { predictionAnswerHint: unit.predictionAnswerHint } : {}),
-              ...(unit.predictionGuess !== undefined ? { predictionGuess: unit.predictionGuess } : {}),
-              ...(unit.predictionSkipped !== undefined ? { predictionSkipped: unit.predictionSkipped } : {}),
+              nextResourceId: course.units[unitIndex + 1]?.unitResourceId,
+              sharedResource: course.units.filter((u) => u.unitResourceId === bookId).length > 1,
             }
           : {}),
       };

@@ -61,7 +61,7 @@ function Action({ icon, label, title, disabled, onPress }: { icon: ReactNode; la
 
 /**
  * Floats above the selected passage (below it when there's no room) and offers
- * Ask, Go deeper and Highlight, with Note, Park a question and Make cards behind
+ * Ask AI, Note and Highlight, with Go deeper, Park a question and Make cards behind
  * More. Ask and Park swap the buttons for an inline text field; Ask sent empty
  * asks for the passage to be explained.
  */
@@ -277,14 +277,14 @@ export function SelectionToolbar({
             <ToolbarButton ref={backRef} aria-label="Back" title="Back" onClick={() => setMore(false)} className={`${itemClass} w-7 justify-center px-0`}>
               <ChevronLeft />
             </ToolbarButton>
-            <Action icon={<NotebookPen />} label="Note" title="Write a note on this passage" disabled={false} onPress={() => keep(onNote)} />
+            <Action icon={<Layers />} label="Go deeper" title={tutorTitle ?? "Answer first, then see how you did"} disabled={tutorOff} onPress={() => keep(onDeeper)} />
             <Action icon={<CircleParking />} label="Park" title="Park a question for later. It isn't sent to the tutor." disabled={false} onPress={() => open("park")} />
             <Action icon={<BookOpenText />} label="Make cards" title={disabledReason ?? "Make flashcards from this passage"} disabled={disabled} onPress={() => keep(onCard)} />
           </>
         ) : (
           <>
-            <Action icon={<MessageCircleQuestion />} label="Ask" title={tutorTitle ?? "Ask a question, or press Enter to have the passage explained"} disabled={tutorOff} onPress={() => open("ask")} />
-            <Action icon={<Layers />} label="Go deeper" title={tutorTitle ?? "Answer first, then see how you did"} disabled={tutorOff} onPress={() => keep(onDeeper)} />
+            <Action icon={<MessageCircleQuestion />} label="Ask AI" title={tutorTitle ?? "Ask a question, or press Enter to have the passage explained"} disabled={tutorOff} onPress={() => open("ask")} />
+            <Action icon={<NotebookPen />} label="Note" title="Write a note on this passage" disabled={false} onPress={() => keep(onNote)} />
             <ToolbarSeparator className="mx-1 h-4 w-px shrink-0 bg-line-strong" />
             <ToolbarButton
               aria-label="Highlight"
@@ -295,7 +295,7 @@ export function SelectionToolbar({
               <Highlighter />
             </ToolbarButton>
             <ToolbarButton
-              aria-label="More: note, park a question, make cards"
+              aria-label="More: go deeper, park a question, make cards"
               aria-expanded={false}
               title="More"
               onClick={() => {

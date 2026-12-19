@@ -208,7 +208,7 @@ function Threads({
         <EmptyState
           icon={<MessageSquareText />}
           title="Ask about a passage"
-          body="Select text in the book, then choose Ask or Go deeper. Or ask below, and paste or drop an image to show the tutor."
+          body="Select text and choose Ask AI. Or ask below, and paste or drop an image to show the tutor."
         />
       )}
       {tutor.queued ? (

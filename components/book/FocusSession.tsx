@@ -1,8 +1,8 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useState } from "react";
 import { Timer } from "lucide-react";
-import { Button, IconButton, Segmented } from "@/components/ui";
+import { Button, Segmented } from "@/components/ui";
 import { DEFAULT_FOCUS_MINUTES, FOCUS_CHOICES } from "@/lib/shared/focus";
 import { formatRemaining } from "./useFocusSession";
 
@@ -10,58 +10,20 @@ const CHOICES = FOCUS_CHOICES.map((minutes) => ({ value: String(minutes), label:
 
 /** The header's way into a focus session: pick a length and start. */
 export function FocusButton({ disabled, onStart }: { disabled: boolean; onStart(minutes: number): void }) {
-  const [open, setOpen] = useState(false);
   const [minutes, setMinutes] = useState(String(DEFAULT_FOCUS_MINUTES));
-  const rootRef = useRef<HTMLDivElement>(null);
-
-  useEffect(() => {
-    if (!open) return;
-    const onPointerDown = (event: PointerEvent) => {
-      if (!rootRef.current?.contains(event.target as Node)) setOpen(false);
-    };
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === "Escape") setOpen(false);
-    };
-    document.addEventListener("pointerdown", onPointerDown);
-    document.addEventListener("keydown", onKeyDown);
-    return () => {
-      document.removeEventListener("pointerdown", onPointerDown);
-      document.removeEventListener("keydown", onKeyDown);
-    };
-  }, [open]);
-
   return (
-    <div ref={rootRef} className="relative">
-      <IconButton label="Focus session: read on a timer" active={open} disabled={disabled} aria-expanded={open} onClick={() => setOpen((value) => !value)}>
-        <Timer />
-      </IconButton>
-      {open ? (
-        <div
-          role="dialog"
-          aria-label="Focus session"
-          className="absolute right-0 top-full z-40 mt-2 flex w-72 origin-top-right flex-col gap-3 rounded-xl bg-panel-raised p-4 shadow-dialog transition-[opacity,scale] duration-[var(--duration-enter)] ease-out starting:scale-[0.97] starting:opacity-0 motion-reduce:transition-none"
-        >
-          <div className="flex flex-col gap-1">
-            <span className="text-section text-paper">Focus session</span>
-            <span className="text-label text-dim">The page clears, the tutor waits, and you read until the time is up.</span>
-          </div>
-          <div className="flex items-center justify-between gap-3">
-            <span className="text-label text-fog">Minutes</span>
-            <Segmented label="Session length in minutes" options={CHOICES} value={minutes} onChange={setMinutes} />
-          </div>
-          <Button
-            variant="primary"
-            size="md"
-            onClick={() => {
-              setOpen(false);
-              onStart(Number(minutes));
-            }}
-          >
-            Start {minutes} minutes
-          </Button>
+    <details className="rounded-md text-body text-paper">
+      <summary className="cursor-pointer px-2 py-2 hover:bg-tint">Focus timer</summary>
+      <div className="flex flex-col gap-3 px-2 pb-2">
+        <div className="flex items-center justify-between gap-3">
+          <span className="text-label text-fog">Minutes</span>
+          <Segmented label="Session length in minutes" options={CHOICES} value={minutes} onChange={setMinutes} />
         </div>
-      ) : null}
-    </div>
+        <Button disabled={disabled} variant="primary" size="md" onClick={() => onStart(Number(minutes))}>
+          Start {minutes} minutes
+        </Button>
+      </div>
+    </details>
   );
 }
 

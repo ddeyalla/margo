@@ -11,7 +11,7 @@ export type EvalGateId =
   | "within_word_budget"
   | "unit_distinctness"
   | "real_source_grounding"
-  | "grounded_prediction_prompt"
+  | "clean_lesson_copy"
   | "useful_glances"
   | "grounded_unit_quiz";
 
@@ -29,7 +29,6 @@ export interface CompiledUnitArtifact {
   citations: ResourceCitation[];
   glances: Record<string, string>;
   quiz: ChapterQuiz | null;
-  predictionPrompt?: string;
 }
 
 export interface CourseEvalReport {
@@ -223,18 +222,12 @@ export const evaluateCompiledCourse = (
         : `Units missing verified #cite-n citations: ${ungrounded.map((u) => `Unit ${u.unitIndex + 1}`).join(", ")}.`,
   });
 
-  // 8. Grounded Prediction Prompt (no raw URL, no generic template title)
-  const badPrompts = units.filter((u) => {
-    const p = u.predictionPrompt ?? "";
-    return !p.trim() || URL_PATTERN.test(p) || /Core Mental Model & Problem/i.test(p);
-  });
+  // Never treat setup help or leaked instructions as a lesson.
+  const badCopy = units.filter((u) => /Learner depth:|No primary source excerpts were attached|core concept in .*tested in the end-of-unit check/i.test(u.bodyMarkdown));
   gates.push({
-    id: "grounded_prediction_prompt",
-    passed: badPrompts.length === 0,
-    detail:
-      badPrompts.length === 0
-        ? "All units have domain-specific Prediction Prompts."
-        : `Units with missing or generic Prediction Prompts: ${badPrompts.map((u) => `Unit ${u.unitIndex + 1}`).join(", ")}.`,
+    id: "clean_lesson_copy",
+    passed: badCopy.length === 0,
+    detail: badCopy.length ? "Lessons contain setup or generation instructions." : "No generation instructions in lesson text.",
   });
 
   // 9. Useful Glances (at least 2 real explanatory definitions, no boilerplate definitions)
@@ -258,7 +251,8 @@ export const evaluateCompiledCourse = (
 
   // 10. Grounded Unit Quiz (>= 3 questions, >= 1 why, no copyright/generic slop)
   const badQuizzes = units.filter((u) => {
-    const qs = u.quiz?.questions ?? [];
+    if (!u.quiz) return false; // Optional. The reader starts the verified quiz job on demand.
+    const qs = u.quiz.questions;
     if (qs.length < 3) return true;
     if (!qs.some((q) => q.kind === "why")) return true;
     if (qs.some((q) => /copyright/i.test(q.question) || /addressed directly in the unit notes/i.test(q.answer))) {
@@ -271,7 +265,7 @@ export const evaluateCompiledCourse = (
     passed: badQuizzes.length === 0,
     detail:
       badQuizzes.length === 0
-        ? "All units have >= 3 grounded check questions including at least one 'why' question."
+        ? "Any saved quizzes have at least three questions including a why question."
         : `Units with weak or generic quizzes: ${badQuizzes.map((u) => `Unit ${u.unitIndex + 1}`).join(", ")}.`,
   });
 
@@ -283,7 +277,7 @@ export const evaluateCompiledCourse = (
     grounding: Math.round(((gatePass("real_source_grounding") + gatePass("clean_course_title")) / 2) * 20),
     progression: Math.round(((gatePass("unique_unit_ids") + gatePass("unit_distinctness")) / 2) * 20),
     activeLearning: Math.round(
-      ((gatePass("grounded_prediction_prompt") + gatePass("useful_glances") + gatePass("grounded_unit_quiz")) / 3) * 20,
+      ((gatePass("clean_lesson_copy") + gatePass("useful_glances") + gatePass("grounded_unit_quiz")) / 3) * 20,
     ),
     fit: Math.round(((gatePass("within_word_budget") + gatePass("substantive_word_floor")) / 2) * 20),
   };

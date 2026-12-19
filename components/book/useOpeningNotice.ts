@@ -18,6 +18,7 @@ const SETTLE_MS = 700;
  */
 export function useOpeningNotice({
   initialState,
+  isLesson = false,
   dailyLoad,
   readerRef,
   spot,
@@ -25,6 +26,7 @@ export function useOpeningNotice({
   notes,
 }: {
   initialState: BookState;
+  isLesson?: boolean;
   dailyLoad: DailyLoad;
   readerRef: RefObject<ReaderHandle | null>;
   spot: PlaceStore;
@@ -46,11 +48,11 @@ export function useOpeningNotice({
     if (greeted.current) return;
     greeted.current = true;
     /* A page rebuilt after another window changed the book is not an open. */
-    if (consumeRefreshMark()) return;
+    if (consumeRefreshMark() || isLesson) return;
     const resume = shouldShowResume(initialState.position !== null, initialState.lastReadAt, new Date());
     const due = reviewQueue(initialState.cardSets, new Date(), dailyLoad).length;
     if (resume || due > 0) greeting.current = { resume, due };
-  }, [initialState, dailyLoad]);
+  }, [initialState, dailyLoad, isLesson]);
 
   /* Once the place has held still, the greeting is made from it: where the reader left off is where the book now is. */
   useEffect(() => {

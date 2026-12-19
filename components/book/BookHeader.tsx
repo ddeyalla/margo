@@ -1,12 +1,13 @@
 "use client";
 
-import type { ReactNode } from "react";
+import { useState, type ReactNode } from "react";
 import Link from "next/link";
 import clsx from "clsx";
-import { ArrowLeft, AudioLines, BookOpen, Focus, Moon, PanelRight, Search, Shapes, Sun, SunMoon, TableOfContents } from "lucide-react";
+import { Popover, PopoverContent, PopoverTrigger } from "@ui-sdk/react/popover";
+import { ArrowLeft, BookOpen, Ellipsis, Moon, PanelRight, Search, Sun, SunMoon, TableOfContents } from "lucide-react";
 import { ProviderPicker } from "@/components/chat/ProviderPicker";
 import { SEARCH_SHORTCUT } from "@/components/search/shortcut";
-import { Divider, IconButton, Segmented } from "@/components/ui";
+import { IconButton, Segmented } from "@/components/ui";
 import type { AppSettings, BookFormat, ProviderId, ProviderInfo, ReadingFont, ReadingMode, ReadingTheme } from "@/lib/shared/types";
 import { useChapter, type PlaceStore } from "./place";
 import { FocusButton } from "./FocusSession";
@@ -91,6 +92,11 @@ export function BookHeader({
   onTogglePanel(): void;
   onSearch(): void;
 }) {
+  const [open, setOpen] = useState(false);
+  const tool = (label: string, action: () => void) => (
+    <button className="rounded-md px-2 py-2 text-left text-body text-paper hover:bg-tint disabled:opacity-50"
+      disabled={failed} onClick={() => { setOpen(false); action(); }}>{label}</button>
+  );
   const tocOpen = settings.chaptersOpen;
   return (
     <header className={clsx("h-12 shrink-0 items-center gap-1.5 px-2.5", spotlight || focusing ? "hidden" : "flex")}>
@@ -112,7 +118,7 @@ export function BookHeader({
         <TableOfContents />
       </IconButton>
       <div className="ml-1 flex min-w-0 flex-1 items-center gap-2.5">
-        <h1 className="flex h-7 min-w-0 max-w-[min(360px,50%)] shrink-0 items-center gap-2 rounded-full bg-panel-raised px-3 text-body font-semibold text-paper shadow-chip">
+        <h1 className="flex h-7 min-w-0 max-w-[min(440px,100%)] shrink-0 items-center gap-2 rounded-full bg-panel-raised px-3 text-body font-semibold text-paper shadow-chip">
           <BookOpen aria-hidden className="size-3.5 shrink-0 text-dim" />
           <span className="truncate">{title}</span>
         </h1>
@@ -121,12 +127,7 @@ export function BookHeader({
       <IconButton label={`Search the library (${SEARCH_SHORTCUT})`} onClick={onSearch}>
         <Search />
       </IconButton>
-      <div className="shrink-0">
-        <ProviderPicker providers={providers} current={provider} onSelect={onProvider} models={models} onModel={onModel} />
-      </div>
-      <Divider />
-      <Segmented label="Reading mode" options={MODES} value={settings.readingMode} onChange={(mode) => choose("readingMode", mode)} />
-      {format === "epub" || format === "md" ? (
+      {format !== "pdf" && (
         <ReadingSettings
           theme={settings.epubPage}
           onTheme={(theme) => choose("epubPage", theme)}
@@ -136,37 +137,35 @@ export function BookHeader({
           onPreviewFont={onPreviewFont}
           onFont={onFont}
         />
-      ) : (
-        <Segmented label="Page colours" options={PDF_THEMES} value={settings.pdfPage} onChange={(theme) => choose("pdfPage", theme)} />
       )}
-      <Divider />
-      <FocusButton disabled={failed} onStart={onFocus} />
-      {/* A disabled button takes no pointer, so the reason it is off sits on this wrapper. */}
-      <span title={format === "epub" ? undefined : "Spotlight works in EPUB books for now"} className="inline-flex">
-        <IconButton
-          label={format === "epub" ? `Spotlight: dim all but the paragraph you're reading (${SPOTLIGHT_SHORTCUT})` : "Spotlight works in EPUB books for now"}
-          active={spotlight}
-          disabled={format !== "epub" || failed}
-          onClick={onSpotlight}
-        >
-          <Focus />
-        </IconButton>
-      </span>
-      <span title={format === "epub" ? undefined : "Read aloud works in EPUB books for now"} className="inline-flex">
-        <IconButton
-          label={format === "epub" ? `${readingAloud ? "Stop reading aloud" : "Read aloud, lighting each word"} (${READ_ALOUD_SHORTCUT})` : "Read aloud works in EPUB books for now"}
-          active={readingAloud}
-          disabled={format !== "epub" || failed}
-          onClick={onReadAloud}
-        >
-          <AudioLines />
-        </IconButton>
-      </span>
-      <Divider />
-      {/* The panes beside the book, in the order they open: the whiteboards, then the tutor. */}
-      <IconButton label={boardOpen ? "Close the whiteboards" : "Whiteboards: draw ideas and how they connect"} active={boardOpen} disabled={failed} onClick={onBoard}>
-        <Shapes />
-      </IconButton>
+      <Popover open={open} onOpenChange={setOpen}>
+        <PopoverTrigger aria-label="Reading tools" title="Reading tools" className="flex size-7 shrink-0 items-center justify-center rounded-sm text-fog hover:bg-tint">
+          <Ellipsis className="size-4" />
+        </PopoverTrigger>
+        <PopoverContent side="bottom" align="end" sideOffset={6} collisionPadding={12} aria-label="Reading tools"
+          className="pop z-[60] flex max-h-[80dvh] w-72 max-w-[calc(100vw-24px)] flex-col overflow-auto rounded-lg bg-panel-raised p-2 shadow-float">
+          <div className="flex items-center justify-between gap-2 p-2 text-label text-dim">
+            Tutor
+            <ProviderPicker providers={providers} current={provider} onSelect={onProvider} models={models} onModel={onModel} />
+          </div>
+          {format !== "md" && (
+            <div className="flex items-center justify-between p-2 text-label text-dim">
+              View
+              <Segmented label="Reading mode" options={MODES} value={settings.readingMode} onChange={(mode) => choose("readingMode", mode)} />
+            </div>
+          )}
+          {format === "pdf" && (
+            <div className="flex items-center justify-between p-2 text-label text-dim">
+              Page
+              <Segmented label="Page colours" options={PDF_THEMES} value={settings.pdfPage} onChange={(theme) => choose("pdfPage", theme)} />
+            </div>
+          )}
+          {format === "epub" && tool("Spotlight", onSpotlight)}
+          {format === "epub" && tool(readingAloud ? "Stop reading aloud" : "Read aloud", onReadAloud)}
+          {tool(boardOpen ? "Close whiteboards" : "Whiteboards", onBoard)}
+          <FocusButton disabled={failed} onStart={(minutes) => { setOpen(false); onFocus(minutes); }} />
+        </PopoverContent>
+      </Popover>
       <IconButton
         label={panelOpen ? "Hide the tutor panel (⌘\\)" : "Show the tutor panel (⌘\\)"}
         active={panelOpen}
@@ -180,7 +179,6 @@ export function BookHeader({
   );
 }
 
-/** A thin rule between groups of header controls. */
 /** The chapter being read, beside the title. Subscribes on its own, so only a new chapter re-renders it. */
 function ChapterLabel({ spot }: { spot: PlaceStore }) {
   const chapter = useChapter(spot);

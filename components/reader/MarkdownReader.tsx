@@ -1048,7 +1048,10 @@ export function MarkdownReader({
               </header>
             ) : null}
 
-            {payload.parsed.blocks.map((block) => (
+            {payload.parsed.blocks.map((block) =>
+              // Hide old compiler instructions without renumbering saved anchors.
+              payload.parsed.meta.author?.startsWith("Margo Course") && block.kind === "blockquote" &&
+              block.raw.startsWith("> Learner depth: ") ? null : (
               <MarkdownBlockItem
                 key={block.index}
                 block={block}

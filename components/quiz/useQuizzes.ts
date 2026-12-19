@@ -69,6 +69,7 @@ export function useQuizzes({
   const [openedAt] = useState(() => new Date());
 
   /** This book's chapters in any Course, each once. */
+  const lesson = courses.some((course) => course.unitIndex !== undefined);
   const chapters = useMemo(() => [...new Set(courses.flatMap((course) => course.steps.filter((step) => step.bookId === bookId).map((step) => step.chapter)))], [courses, bookId]);
   /** The book's other chapters, from its own contents. Nothing is gated on these. */
   const ownChapters = useMemo(() => (toc ? bookChapters(toc, chapters) : []), [toc, chapters]);
@@ -119,10 +120,10 @@ export function useQuizzes({
         return;
       }
       setError(null);
-      const labels = (toc && chapterSpan(toc, chapter)?.labels) ?? [chapter];
+      const labels = lesson && toc ? toc.map((entry) => entry.label) : (toc && chapterSpan(toc, chapter)?.labels) ?? [chapter];
       await send({ op: "write", chapter, labels, provider }, "The quiz couldn't be started.");
     },
-    [send, provider, toc],
+    [send, provider, toc, lesson],
   );
 
   /** Saves a finished test or retest. */
@@ -216,7 +217,7 @@ export function useQuizzes({
   useEffect(() => {
     const before = previous.current;
     previous.current = index;
-    if (!toc || index < 0) return;
+    if (lesson || !toc || index < 0) return;
     const left = stay.current;
     const here = chapterOf(toc, entryIndex, ownChapters);
     if (here !== left.chapter) stay.current = { chapter: here, since: Date.now() };
@@ -246,12 +247,12 @@ export function useQuizzes({
     offer(done.chapter);
     // Only a move to another entry counts; the quizzes and jobs are read as they are then.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [index, toc, chapters, ownChapters]);
+  }, [index, toc, chapters, ownChapters, lesson]);
 
   /** The Course chapter being read, and the first Course that says it comes later than it should. */
   const current = toc && entryIndex >= 0 ? chapterOf(toc, entryIndex, chapters) : null;
   let gate: { course: string; step: StepState } | null = null;
-  if (current) {
+  if (current && !lesson) {
     for (const course of steps) {
       const step = course.states.find((s) => s.bookId === bookId && s.chapter === current);
       if (step?.locked) {
@@ -263,7 +264,7 @@ export function useQuizzes({
 
   const quizFor = useCallback((chapter: string) => jobs.quizzes.find((quiz) => quiz.chapter === chapter), [jobs.quizzes]);
   /** Whether a Course reads the chapter, so that passing its quiz opens the next one. */
-  const gated = useCallback((chapter: string) => chapters.includes(chapter), [chapters]);
+  const gated = useCallback((chapter: string) => !lesson && chapters.includes(chapter), [chapters, lesson]);
   const retest = useMemo(() => nextRetest(jobs.quizzes, jobs.skips, openedAt), [jobs.quizzes, jobs.skips, openedAt]);
 
   return {

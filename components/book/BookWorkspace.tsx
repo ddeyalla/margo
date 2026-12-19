@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useEffectEvent, useMemo, useRef, useState, type CSSProperties } from "react";
+import { useCallback, useEffect, useEffectEvent, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties } from "react";
 import clsx from "clsx";
 import { Resizable, ResizableHandle, ResizablePanel } from "@ui-sdk/react/resizable";
 import { OpenAsBoard } from "@/components/board/diagramBoards";
@@ -33,11 +33,8 @@ import { tidyTitle, type Anchor, type BookFormat, type BookId, type BookState, t
 import { BookHeader, READ_ALOUD_SHORTCUT, SPOTLIGHT_SHORTCUT, TOC_SHORTCUT } from "./BookHeader";
 import { ErrorBanner, Toast, useToast } from "./FloatingMessages";
 import { LazyEpubReader, LazyMarkdownReader, LazyPdfReader } from "./LazyReader";
-import { CoverageStrip } from "@/components/reader/CoverageStrip";
-import { PredictionPromptCard } from "@/components/reader/PredictionPromptCard";
-import { WarmUpModal } from "@/components/reader/WarmUpModal";
-import { signalOf } from "@/lib/shared/confidence";
-import { reviewQueue } from "@/lib/shared/queue";
+import Link from "next/link";
+import { GenerateLesson } from "@/components/courses/StartLearningBox";
 import { useNoticeExit } from "./noticeExit";
 import type { PlaceStore, ReadingSpot } from "./place";
 import { FocusClock } from "./FocusSession";
@@ -62,10 +59,17 @@ import { BOARD_PANE_IDS, BOOK_PANE_ID, PANEL_ID, useTutorPanel, type BoardSide }
 /** Turns glance mode on and off: resting the pointer on a word glances at it. */
 const GLANCE_SHORTCUT = "⌘⇧G";
 
-/** A sheet opened from a link leaves the link once closed, so a reload opens the book. */
+// The reader and tutor cannot share a row below their combined minimum width.
+const narrow = () => window.matchMedia("(max-width: 700px)");
+const subscribeWidth = (notify: () => void) => {
+  const media = narrow();
+  media.addEventListener("change", notify);
+  return () => media.removeEventListener("change", notify);
+};
+
 /* The bar between two panes, drawn only while it's hovered, focused or dragged. */
 const HANDLE =
-  "group relative z-10 w-2 shrink-0 outline-none before:absolute before:left-1/2 before:top-1/2 before:h-10 before:w-[3px] before:-translate-x-1/2 before:-translate-y-1/2 before:rounded-full before:bg-transparent before:transition-colors before:duration-[var(--duration-fast)] before:content-[''] focus-visible:before:bg-fog data-[dragging]:before:bg-fog data-[hovering]:before:bg-line-strong";
+  "group relative z-10 shrink-0 outline-none before:absolute before:left-1/2 before:top-1/2 before:h-10 before:w-[3px] max-[700px]:before:rotate-90 before:-translate-x-1/2 before:-translate-y-1/2 before:rounded-full before:bg-transparent before:transition-colors before:duration-[var(--duration-fast)] before:content-[''] focus-visible:before:bg-fog data-[dragging]:before:bg-fog data-[hovering]:before:bg-line-strong";
 
 const dropParam = (name: string) => {
   const url = new URL(window.location.href);
@@ -103,9 +107,12 @@ export function BookWorkspace({
   const toolbarRef = useRef<SelectionToolbarHandle>(null);
   const readerAreaRef = useRef<HTMLElement>(null);
   const readerPaneRef = useRef<HTMLDivElement>(null);
+  const stacked = useSyncExternalStore(subscribeWidth, () => narrow().matches, () => false);
+  const handleClass = clsx(HANDLE, stacked ? "h-2" : "w-2");
   const panel = useTutorPanel();
   const [settings, choose, showUnsaved] = useBookSettings(saved);
-  const { readingMode: mode, panelTab: tab, chaptersOpen: tocOpen, pdfPage: pdfTheme, epubPage: epubTheme } = settings;
+  const mode = book.format === "md" ? "scroll" : settings.readingMode;
+  const { panelTab: tab, chaptersOpen: tocOpen, pdfPage: pdfTheme, epubPage: epubTheme } = settings;
   const [meta, setMeta] = useState({
     title: initialState.meta?.title ?? null,
     author: initialState.meta?.author ?? null,
@@ -135,6 +142,7 @@ export function BookWorkspace({
   const attachReader = useCallback(() => setReaderAttached((n) => n + 1), []);
   const annotations = useAnnotations(book.id, { highlights: initialState.highlights, notes: initialState.notes }, readerRef, readerAttached);
   const cards = useCards(book.id, initialState.cardSets, saved.dailyLoad);
+  const lesson = courses.find((course) => course.unitIndex !== undefined);
   const quizzes = useQuizzes({ bookId: book.id, initial: initialState.quizzes, initialSkips: initialState.quizSkips, courses, spot, toc, provider });
   /* The chapter being read, as a board made now is about: the Course's chapter when a Course reads this book. */
   const boardContext = useStableCallback(() => {
@@ -167,6 +175,7 @@ export function BookWorkspace({
   const [noteFocus, setNoteFocus] = useState<{ id: string; at: number } | null>(null);
   const { notice, dismiss: dismissNotice, placeMoved, navigate } = useOpeningNotice({
     initialState,
+    isLesson: !!lesson,
     dailyLoad: saved.dailyLoad,
     readerRef,
     spot,
@@ -457,7 +466,7 @@ export function BookWorkspace({
   /* The board's slot on one side of the book, with the bar between it and the book. Only the board's side draws it. */
   const boardSlot = (side: BoardSide) => {
     const here = panel.boardSide === side && panel.boardOpen;
-    const handle = <ResizableHandle aria-label="Resize the whiteboard" disabled={!here} className={here ? HANDLE : HANDLE.replace("w-2", "w-0")} />;
+    const handle = <ResizableHandle aria-label="Resize the whiteboard" disabled={!here} className={here ? handleClass : "size-0"} />;
     const pane = (
       <ResizablePanel id={BOARD_PANE_IDS[side]} defaultSize="0px" minSize="340px" collapsible className="min-w-0 overflow-hidden">
         {/* Drawn only while open: a canvas in a closed pane has no size. */}
@@ -522,41 +531,8 @@ export function BookWorkspace({
     onHighlightClick: (id, rect) => setMenu({ id, rect }),
   };
 
-  const activeUnitCourse = useMemo(
-    () => courses.find((c) => c.unitIndex !== undefined) ?? null,
-    [courses],
-  );
-  const [openedAt] = useState(() => new Date());
-  const [warmUpDismissed, setWarmUpDismissed] = useState(false);
-  const warmUpDueCount = useMemo(() => {
-    if (!activeUnitCourse || (activeUnitCourse.unitIndex ?? 0) < 1) return 0;
-    return reviewQueue(cards.sets, openedAt, cards.load, { activeCourse: true }).length;
-  }, [activeUnitCourse, cards.sets, cards.load, openedAt]);
-  const showWarmUp =
-    !warmUpDismissed &&
-    warmUpDueCount > 0 &&
-    Boolean(activeUnitCourse && (activeUnitCourse.unitIndex ?? 0) >= 1) &&
-    !reviewing &&
-    !quizChapter &&
-    !study.shown &&
-    !error;
-  const unitCoverage = useMemo(() => {
-    if (!activeUnitCourse) return null;
-    const unitQuiz = quizzes.quizzes.find((q) => q.chapter === activeUnitCourse.unitTitle) ?? quizzes.quizzes[0] ?? null;
-    const total = Math.max(activeUnitCourse.unitConcepts?.length ?? 0, unitQuiz?.questions.length ?? 0);
-    const latestAttempt = unitQuiz?.attempts.at(-1) ?? null;
-    const tested = latestAttempt ? latestAttempt.answers.length : 0;
-    let held = 0;
-    let shaky = 0;
-    if (latestAttempt) {
-      for (const answer of latestAttempt.answers) {
-        const sig = signalOf(answer.correct, answer.confidence);
-        if (answer.correct && (sig === "held" || sig === null)) held += 1;
-        else shaky += 1;
-      }
-    }
-    return { tested, total, held, shaky, chapter: unitQuiz?.chapter ?? activeUnitCourse.unitTitle ?? null };
-  }, [activeUnitCourse, quizzes.quizzes]);
+  const chapter = lesson?.sharedResource ? initialState.quizzes[0]?.chapter : lesson?.unitTitle;
+  const next = (lesson?.unitIndex ?? 0) + 1;
 
   return (
     <div className="flex h-dvh flex-col bg-ink">
@@ -591,12 +567,13 @@ export function BookWorkspace({
       />
       <Resizable
         controller={panel.layout}
-        autoSaveId="margo.book-layout.v3"
+        orientation={stacked ? "vertical" : "horizontal"}
+        autoSaveId={stacked ? undefined : "margo.book-layout.v3"}
         onLayoutChange={layoutChanged}
         className={clsx("min-h-0 flex-1", !bare && "px-2 pb-2")}
       >
         {boardSlot("left")}
-        <ResizablePanel id={BOOK_PANE_ID} minSize="360px" collapsible className="min-w-0">
+        <ResizablePanel id={BOOK_PANE_ID} minSize={stacked ? "45%" : "360px"} collapsible className="min-h-0 min-w-0">
           <div ref={readerPaneRef} style={{ "--toc-width": `${TOC_WIDTH}px` } as CSSProperties} className="flex h-full min-w-0">
             {tocDocked && !error ? (
               <div
@@ -619,34 +596,6 @@ export function BookWorkspace({
                 <OpenFailed failure={error} />
               ) : (
                 <>
-                  {activeUnitCourse && unitCoverage ? (
-                    <CoverageStrip
-                      courseName={activeUnitCourse.name}
-                      unitNumber={(activeUnitCourse.unitIndex ?? 0) + 1}
-                      unitCount={activeUnitCourse.unitCount ?? 1}
-                      coverage={unitCoverage}
-                      onOpenCheck={
-                        unitCoverage.chapter
-                          ? () => {
-                              const chapter = unitCoverage.chapter!;
-                              const quiz = quizzes.quizzes.find((q) => q.chapter === chapter);
-                              if (quiz) setQuizChapter(chapter);
-                              else void quizzes.write(chapter);
-                            }
-                          : undefined
-                      }
-                    />
-                  ) : null}
-                  {activeUnitCourse?.predictionPrompt ? (
-                    <PredictionPromptCard
-                      courseId={activeUnitCourse.id}
-                      unitIndex={activeUnitCourse.unitIndex ?? 0}
-                      prompt={activeUnitCourse.predictionPrompt}
-                      answerHint={activeUnitCourse.predictionAnswerHint}
-                      initialGuess={activeUnitCourse.predictionGuess}
-                      initialSkipped={activeUnitCourse.predictionSkipped}
-                    />
-                  ) : null}
                   <div className="relative min-h-0 flex-1">
                     {book.format === "epub" ? (
                       <LazyEpubReader
@@ -698,6 +647,29 @@ export function BookWorkspace({
                     ) : null}
                   </div>
                   <ReadingFooter spot={spot} onSeek={seek} />
+                  {lesson && !bare && (
+                    <nav aria-label="Lesson" className="flex flex-wrap items-center gap-x-3 gap-y-2 border-t border-line bg-panel px-3 py-2 text-body text-fog">
+                      <Link className="mr-auto min-w-0 truncate hover:text-paper" href={`/course/${lesson.id}`}>
+                        {lesson.sharedResource ? "View course" : `Lesson ${next} of ${lesson.unitCount}`}
+                      </Link>
+                      {chapter && (
+                        <button className="font-medium hover:text-paper" disabled={!toc}
+                          onClick={() => {
+                            dismissNotice();
+                            setQuizRetest(null);
+                            setQuizChapter(chapter);
+                            if (!quizzes.quizFor(chapter) && !quizzes.writing.includes(chapter)) void quizzes.write(chapter);
+                          }}>
+                          {stacked ? "Test me" : "Test my understanding"}
+                        </button>
+                      )}
+                      {!lesson.sharedResource && next < (lesson.unitCount ?? 0) && (
+                        lesson.nextResourceId
+                          ? <Link className="rounded-md bg-panel-raised px-3 py-1.5 font-medium text-paper shadow-chip hover:bg-panel-hover" href={`/book/${lesson.nextResourceId}`}>{stacked ? "Next →" : "Next lesson →"}</Link>
+                          : <GenerateLesson courseId={lesson.id} index={next} label={stacked ? "Next →" : "Next lesson →"} />
+                      )}
+                    </nav>
+                  )}
                 </>
               )}
               {spotlight ? <SpotlightExit shortcut={SPOTLIGHT_SHORTCUT} onExit={toggleSpotlight} /> : null}
@@ -742,19 +714,7 @@ export function BookWorkspace({
                   )}
                 </ModalOpener>
               ) : null}
-              {showWarmUp && activeUnitCourse ? (
-                <WarmUpModal
-                  courseName={activeUnitCourse.name}
-                  unitNumber={(activeUnitCourse.unitIndex ?? 0) + 1}
-                  dueCount={warmUpDueCount}
-                  onStart={() => {
-                    setWarmUpDismissed(true);
-                    setReviewing(true);
-                  }}
-                  onSkip={() => setWarmUpDismissed(true)}
-                />
-              ) : null}
-              {!reviewing && !quizChapter && !study.shown && !spotlight && !noticeExit.shown ? (
+              {!lesson && !reviewing && !quizChapter && !study.shown && !spotlight && !noticeExit.shown ? (
                 <QuizNotice
                   quizzes={quizzes}
                   onTake={(chapter, retest) => {
@@ -775,11 +735,11 @@ export function BookWorkspace({
           </div>
         </ResizablePanel>
         {boardSlot("right")}
-        <ResizableHandle aria-label="Resize the tutor panel" className={HANDLE} />
+        <ResizableHandle aria-label="Resize the tutor panel" className={handleClass} />
         <ResizablePanel
           id={PANEL_ID}
-          defaultSize="380px"
-          minSize="300px"
+          defaultSize={stacked ? "0px" : "380px"}
+          minSize={stacked ? "35%" : "300px"}
           maxSize="50%"
           collapsible
           className="min-w-0 overflow-hidden"

@@ -1,27 +1,15 @@
 # Margo
 
-Margo is a research product. It tests how learning will change in the next ten years, and how a Learner can understand and remember more. The plan, the thesis and the experiment are in [docs/plans/margo-rd-plan.md](docs/plans/margo-rd-plan.md).
+Start with a topic, a question or a link. Margo opens a first lesson and prepares each later lesson when you ask for it. You can also open a local EPUB or PDF. The tutor can use matching library excerpts and the links you provide. A topic alone can produce an AI explanation without external sources.
 
-Read your own EPUB and PDF books with an AI tutor beside you.
+Find recent work under **Continue learning**. Use **Books**, **Courses** and **Saved** to browse the library. Choose **Test my understanding** in a lesson for an optional check. The tutor writes and checks new questions on demand. You can keep reading while it works.
 
-Select a passage and ask the tutor to explain it, go deeper, help you work it out, check your explanation, or answer a question. Highlight what matters. Write notes in markdown. Turn a passage into cards and review them when they're due. Everything you save is also copied to a markdown file, so your notes show up in Obsidian.
-
-The app runs on your own computer. Your books stay there.
-
-![The library, with covers and reading progress](docs/screenshots/library.png)
-
-![Reading in Pages view, with the selection toolbar and the tutor panel](docs/screenshots/reader.png)
-
-| Chapters beside the book | PDF with highlights and a note |
-| --- | --- |
-| ![Chapters drawer](docs/screenshots/chapters.png) | ![A dark PDF page with highlights and a note](docs/screenshots/pdf-notes.png) |
-
-![The light page for EPUBs, with a highlight and a selection](docs/screenshots/light-page.png)
+See the [learning companion decisions](docs/plans/learning-companion.md) and [research plan](docs/plans/margo-rd-plan.md).
 
 ## What you need
 
 - [Node.js 22](https://nodejs.org). Check with `node --version` in a terminal.
-- A folder of EPUB or PDF books. Subfolders are fine.
+- An optional folder of EPUB or PDF books. Subfolders are fine.
 - One tutor. See [Pick a tutor](#pick-a-tutor).
 
 ## Set it up
@@ -48,7 +36,7 @@ The app runs on your own computer. Your books stay there.
    ANTHROPIC_API_KEY=
    ```
 
-You can also skip this step. With no `BOOKS_DIR`, the library page asks for your books folder, and for a notes folder if you want one. Choose them there, or change them later with **Folders** beside the Library heading. The app saves them in `data/settings.json`. A folder set in `.env.local` wins, and shows as read-only in the app with "Set in .env.local".
+You can skip this step. Choose **Settings** on Home to connect book and note folders. Paths set in `.env.local` take priority.
 
 The app only reads your books folder. It never moves, renames or changes your books.
 
@@ -80,7 +68,7 @@ The tutor can run through any one of these. You only need one.
 - **Codex.** Install the Codex CLI, then run `codex login` in a terminal and sign in.
 - **Anthropic API.** Put your key after `ANTHROPIC_API_KEY=` in `.env.local`. You pay per use. The key also makes the word glance faster (see [Read](#read)).
 
-Pick one from the tutor menu in the bar above the book, beside Scroll and Pages. The menu says which ones are ready, and what to do for the rest. The app remembers your choice, and the same tutor writes your cards.
+Choose a tutor under **Reading tools** (⋯) above the book. The menu says which ones are ready, and what to do for the rest. The app remembers your choice, and the same tutor writes your cards.
 
 ## Start it
 
@@ -88,7 +76,7 @@ Pick one from the tutor menu in the bar above the book, beside Scroll and Pages.
 npm run dev
 ```
 
-Then open [http://localhost:3000](http://localhost:3000). Your books are listed by folder, with their covers. The ones you read last sit under Continue reading. A bar under each book you've started shows how far you are.
+Then open [http://localhost:3000](http://localhost:3000).
 
 Stop the app with `Ctrl+C` in the terminal.
 
@@ -129,19 +117,19 @@ To try the app without making a disk image, run `npm run app:server` once, then 
 
 ## Read
 
-- **Ask the tutor.** Select text. A small toolbar appears with Ask, Go deeper and Highlight; Note, Park a question and Make cards are behind the **⋯** button. Choose Ask and type a question, or press `Enter` on the empty field to have the passage explained. The answer is short. It may end with one **Your turn** question, shown as a prompt under the answer: take it, skip it with the ×, or just carry on. Pass over two in a session and no more appear until you open the app again.
-- **Go deeper.** Select text and choose Go deeper. A sheet opens over the book and the passage is hidden. On a passage you have not asked about, the tutor writes one question for you to try first. On one you have, you are asked to explain it in your own words. Type your answer and press `Enter`. A separate checker grades it against the passage and shows right or not right, the first thing the answer missed, and the stretch of the passage that shows it. When the checker is not sure, it says so and leaves the call to you. One tap on **I had it** or **I missed it** overrules any grade. **Hint** gives one step at a time, up to four: where to think back to, what kind of idea it is, the idea itself, then the worked step. **Just tell me** gets the answer. `Esc` saves what you wrote and closes; the thread in the Chat tab opens the sheet again where you left it.
+- **Ask the tutor.** Select text. Choose **Ask AI** and type a question, or press `Enter` on the empty field to have the passage explained. The answer is short. It may end with one **Your turn** question, shown as a prompt under the answer: take it, skip it with the ×, or just carry on. Pass over two in a session and no more appear until you open the app again.
+- **Go deeper.** Select text and choose **⋯ → Go deeper**. A sheet opens over the book and the passage is hidden. On a passage you have not asked about, the tutor writes one question for you to try first. On one you have, you are asked to explain it in your own words. Type your answer and press `Enter`. A separate checker grades it against the passage and shows right or not right, the first thing the answer missed, and the stretch of the passage that shows it. When the checker is not sure, it says so and leaves the call to you. One tap on **I had it** or **I missed it** overrules any grade. **Hint** gives one step at a time, up to four: where to think back to, what kind of idea it is, the idea itself, then the worked step. **Just tell me** gets the answer. `Esc` saves what you wrote and closes; the thread in the Chat tab opens the sheet again where you left it.
 - **Older threads.** Threads started with Work it out or Explain it back, before those were folded into Ask and Go deeper, still open and carry on as they did.
 - **Show the tutor an image.** Paste one with `⌘V`, drop it on the chat, or choose the image button in the message box. A message can carry up to 4 PNG, JPEG, WebP or GIF images. Ask about them, or send them alone and the tutor explains them. Images work in a follow-up on a passage, and in the box under the list of threads, where you can also ask about the book without selecting anything. Click an image in the chat to see it larger.
 - **Highlight.** Select text and choose the highlighter, or press `⌘⇧H`. Click a highlight to remove it or open its note.
 - **Write a note.** Select text and choose the notebook button. Notes are markdown. `⌘↩` saves.
-- **Make cards.** Select text and choose the card button. The tutor picks one fact the passage supports and writes up to three questions on it. They show in the Cards tab, where you can edit or delete any of them. Making cards from the same passage again adds only new questions.
+- **Make cards.** Select text and choose **⋯ → Make cards**. The tutor picks one fact the passage supports and writes up to three questions on it. They show in the Cards tab, where you can edit or delete any of them. Making cards from the same passage again adds only new questions.
 - **Review.** Choose Review in the Cards tab. Cards come up over the book, which keeps your place. Press `Space` to show the answer, then `1` to `4` for Again, Hard, Good or Easy. Each button shows when you'll see the card next. A card you miss comes back in a minute. Up to 10 new passages a day per book; due reviews have no cap. `Esc` closes.
 - **Find them again.** The Notes, Highlights and Cards tabs list everything for the book. Click a quote to jump to it.
 - **Chapters.** The list button at the top left, or `⌘⇧L`, opens the table of contents in a column beside the book. The book makes room for it and keeps your place. The chapter you're in is marked. Click any chapter to go there. In a narrow window the list slides over the book instead.
-- **Scroll or pages.** Switch at the top right. Pages shows one page at a time, or two side by side in an EPUB when there's room. Turn pages with the arrow keys, `Page Up` and `Page Down`, or the arrows at the edges. Your place is kept when you switch, and the app remembers your choice.
+- **Scroll or pages.** Switch under **Reading tools**. Pages shows one page at a time, or two side by side in an EPUB when there's room. Turn pages with the arrow keys, `Page Up` and `Page Down`, or the arrows at the edges. Your place is kept when you switch, and the app remembers your choice.
 - **Where you are.** A thin bar along the bottom of the book shows how far through it you are. Click or drag it to jump, or focus it and use the arrow keys. Under it are the page and the percent. An EPUB shows its printed page number when the book has one, and otherwise its location, a fixed slice of the text. In Pages view the middle says how many pages are left in the chapter, when the book's files make that clear.
-- **Page colours.** In an EPUB, **Aa** at the top right switches between a dark page and a warm light one. Only the page changes; the app around it stays dark. Your place is kept. In a PDF, the moon at the top right shows white pages dark and the sun shows them in their own colours. Photos keep their colours.
+- **Page colours.** In an EPUB, **Aa** at the top right switches between a dark page and a warm light one. Only the page changes; the app around it stays dark. Your place is kept. In a PDF, the moon under **Reading tools** shows white pages dark and the sun shows them in their own colours. Photos keep their colours.
 - **Bold starts.** In an EPUB, choose Bold starts under **Aa** and the first letters of each word turn bold, in the style of Bionic Reading®. Some people find it helps them keep their place, but studies so far haven't found that it makes reading faster. Your place and your highlights stay put when you switch. Code is left alone, and so is Chinese, Japanese, Korean and Thai text.
 - **Font.** **Aa** also lists the fonts on your Mac, each name in its own face, with a few faces made for reading at the top. Hover over a font, or move to it with the arrow keys, to see the book in it. Click it or press `Return` to keep it, or press `Esc` to go back. Reset to Literata returns to the default. Code stays in a monospaced face, and if a font you chose is removed from your Mac, the book goes back to Literata. PDFs keep their own fonts.
 - **Speak instead of typing.** The mic button sits in the chat box and in the Ask and Park fields. Click it, talk, click it again. The words land where your cursor is, for you to fix before you send. `Esc` cancels. A recording can run up to 90 seconds. Transcription runs on your computer with the Parakeet TDT 0.6B v3 model, and no audio leaves it. The first time, the app asks before downloading the model, which is about 490 MB, and shows the progress. It is kept in a `models` folder beside the data folder (`~/Library/Application Support/Margo/models` for the Mac app, `./models` in a checkout), and it uses about 1.4 GB of memory while loaded. The Mac app asks for the microphone the first time you use it. Your browser asks too.
@@ -154,7 +142,7 @@ To try the app without making a disk image, run `npm run app:server` once, then 
   With `ANTHROPIC_API_KEY` in `.env.local`, a glance goes to Claude Haiku 5.5 and the first words come in about half a second, for about $0.0001. Without a key it goes through Claude Code, which takes about 2 seconds. A word you glanced at before in the same book shows at once. The glance is an experiment: see section 6.2 of the [plan](docs/plans/margo-rd-plan.md).
 - **Park it.** Select text and choose the parking button, then type or dictate a question. It is saved with the passage and not sent to the tutor. A small note says it is parked, and the panel stays as it is. Parked questions wait at the top of the Chat tab. **Ask now** sends one to the tutor, the bin deletes it, and clicking the passage jumps there.
 - **Where you left off.** When you open a book you have not read for half an hour, a small card shows the last few lines before your place and your latest highlights and notes in that chapter. **Recap** asks the tutor for a short recap of what came before your place, with nothing after it. The card goes away when you scroll, turn the page, press `Esc` or close it. A PDF shows the lines on your page when it has text there.
-- **Spotlight.** In an EPUB, the focus button at the top right, or `⌘⇧F`, dims everything but the paragraph at your reading line and hides the top bar, the chapters column and the side panel. Click or select a paragraph to light it until you move. `Esc` or `⌘⇧F` leaves. It is off in a PDF for now, and it starts off each time.
+- **Spotlight.** In an EPUB, **Spotlight** under **Reading tools**, or `⌘⇧F`, dims everything but the paragraph at your reading line and hides the top bar, the chapters column and the side panel. Click or select a paragraph to light it until you move. `Esc` or `⌘⇧F` leaves. It is off in a PDF for now, and it starts off each time.
 - **Cards due.** Opening a book with cards to review shows a small "3 cards due" pill. Click it to start. It goes away when you start reading.
 - **Time left.** In an EPUB, the line under the book says about how many minutes are left in the chapter, at 230 words a minute, when the chapter is one file.
 - **More room.** `⌘\` hides or shows the side panel. `Esc` closes the toolbar.

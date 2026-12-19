@@ -42,13 +42,6 @@ export interface CourseUnitSource {
   url: string | null;
 }
 
-export interface UnitCoverage {
-  tested: number;
-  total: number;
-  held: number;
-  shaky: number;
-}
-
 export interface CourseUnit {
   title: string;
   concepts: string[];
@@ -69,7 +62,7 @@ export interface CourseUnit {
   estimatedMinutes?: number;
   /** Verified primary sources cited inside this Unit. */
   sources?: CourseUnitSource[];
-  /** Compilation status for Unit-1-first background compilation. */
+  /** A pending lesson is generated when opened. */
   status?: "pending" | "compiling" | "ready" | "failed";
 }
 
@@ -400,11 +393,8 @@ export interface CourseContext {
   unitIndex?: number;
   unitCount?: number;
   unitTitle?: string;
-  unitConcepts?: string[];
-  predictionPrompt?: string;
-  predictionAnswerHint?: string;
-  predictionGuess?: string;
-  predictionSkipped?: boolean;
+  nextResourceId?: BookId;
+  sharedResource?: boolean;
 }
 
 export interface UnitBudget {
@@ -439,12 +429,4 @@ export const depthGuidance = (depth: CourseDepth): string => {
     return "Learner depth: Advanced. Skip introductory definitions. Focus on edge cases, failure modes, primary derivations, trade-offs, and concise direct critique.";
   }
   return "Learner depth: Intermediate. Focus on mental models, architecture trade-offs, and practical application. Skip basic definitions unless a subtle distinction matters.";
-};
-
-/** Auto-selects CourseDepth from the optional 60-second 3-question Pre-Check. */
-export const scorePreCheck = (answers: readonly { correct: boolean }[]): CourseDepth => {
-  const correct = answers.filter((a) => a.correct).length;
-  if (correct >= 3) return "advanced";
-  if (correct === 2) return "intermediate";
-  return "beginner";
 };

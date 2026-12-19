@@ -1,24 +1,29 @@
-import { createAndCompileCourse, type CourseDraftResult } from "@/lib/server/course-compiler";
+import { createAndCompileCourse, draftCourseOutline, openLesson } from "@/lib/server/course-compiler";
 import { readObject } from "@/lib/server/with-book";
 
-/**
- * Creates a Course from a structured draft and compiles Unit 1 immediately (Unit-1-first),
- * while Units 2..N compile in the background.
- */
 export async function POST(request: Request) {
   const body = await readObject(request);
-  const draft = body?.draft as CourseDraftResult | undefined;
-  if (!draft || typeof draft !== "object" || typeof draft.name !== "string" || !Array.isArray(draft.units) || !draft.units.length) {
-    return Response.json({ error: "Expected a valid { draft } with at least one unit." }, { status: 400 });
-  }
-
+  const goal = typeof body?.goal === "string" ? body.goal.trim() : "";
   try {
-    const result = await createAndCompileCourse(draft);
-    return Response.json(result, { status: 201 });
+    if (body?.courseId !== undefined) {
+      const { courseId, index } = body;
+      if (typeof courseId !== "string" || typeof index !== "number" || !Number.isSafeInteger(index) || index < 0) {
+        return Response.json({ error: "Choose a valid lesson." }, { status: 400 });
+      }
+      return Response.json({ resourceId: await openLesson(courseId, index) });
+    }
+    if (!goal || goal.length > 600) {
+      return Response.json({ error: "Enter a topic or link (1 to 600 characters)." }, { status: 400 });
+    }
+    const draft = await draftCourseOutline({ goal, depth: "intermediate", horizon: "focused", sittingMinutes: 30 });
+    if (draft.rejectedSources.length) {
+      return Response.json({ error: "Could not use the supplied link. " + draft.rejectedSources[0].reason }, { status: 422 });
+    }
+    const { unit1ResourceId } = await createAndCompileCourse(draft);
+    return Response.json({ resourceId: unit1ResourceId }, { status: 201 });
   } catch (error) {
-    return Response.json(
-      { error: error instanceof Error ? error.message : "Could not compile Unit 1." },
-      { status: 500 },
-    );
+    console.error("Lesson creation failed", error);
+    return Response.json({ error: error instanceof Error && error.message.startsWith("Could not ")
+      ? error.message : "Could not open the lesson. Check your source or tutor and try again." }, { status: 500 });
   }
 }
