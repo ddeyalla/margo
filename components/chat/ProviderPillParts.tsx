@@ -1,5 +1,5 @@
 import { ChevronDown, Sparkles } from "lucide-react";
-import { TUTOR_MODELS } from "@/lib/shared/models";
+import { CODEX_DEFAULT_MODEL, DEFAULT_MODEL_LABEL, TUTOR_MODELS } from "@/lib/shared/models";
 import type { AppSettings, ProviderId, ProviderInfo } from "@/lib/shared/types";
 
 /* The pill that names the tutor. The plain button and the menu's trigger both use it, so the page looks the same
@@ -21,7 +21,9 @@ export const pillLabel = ({ providers, current, models }: Pick<ProviderPickerPro
   const active = providers?.find((p) => p.id === current) ?? null;
   const choices = current ? TUTOR_MODELS[current] : undefined;
   const model = current ? models[current] : undefined;
-  const modelLabel = choices?.find((m) => m.id === model)?.label;
+  const modelLabel = current === "codex" && (!model || model === CODEX_DEFAULT_MODEL)
+    ? DEFAULT_MODEL_LABEL.codex
+    : choices?.find((m) => m.id === model)?.label;
   return providers === null ? "Checking…" : active ? [active.label, modelLabel].filter(Boolean).join(" · ") : "No tutor";
 };
 

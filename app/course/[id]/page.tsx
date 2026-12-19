@@ -38,13 +38,26 @@ async function CourseView({ params }: Pick<PageProps<"/course/[id]">, "params">)
         {duplicate && <p role="alert" className="text-body text-fog">Some lessons in this older course point to the same saved text. Only the shared copy is available.</p>}
         <ol className="divide-y divide-line">
           {course.units.map((unit, index) => (
-            <li key={index} className="flex items-center gap-4 py-4">
+            <li key={index} className="grid grid-cols-[auto_1fr] items-baseline gap-x-4 gap-y-3 py-4 sm:grid-cols-[auto_1fr_auto]">
               <span className="text-label tabular-nums text-dim">{String(index + 1).padStart(2, "0")}</span>
-              <span className="min-w-0 flex-1 text-callout text-paper [overflow-wrap:anywhere]">{unit.title}</span>
-              {unit.unitResourceId ? (
-                <Link className="rounded-md bg-panel-raised px-3 py-1.5 text-body font-medium text-paper shadow-chip hover:bg-panel-hover"
-                  href={`/book/${unit.unitResourceId}`}>Open</Link>
-              ) : <GenerateLesson courseId={course.id} index={index} label="Start lesson" />}
+              <div className="min-w-0 space-y-1.5 [overflow-wrap:anywhere]">
+                <h2 className="text-callout font-medium text-paper">{unit.title}</h2>
+                {unit.lessonKind === "reading" && <p className="text-label text-fog">Source reading</p>}
+                {unit.objectives?.length ? (
+                  <ul className="space-y-1 text-body leading-relaxed text-fog">
+                    {unit.objectives.map((objective, i) => <li key={i}>{objective}</li>)}
+                  </ul>
+                ) : null}
+                {unit.prerequisites?.length ? (
+                  <p className="text-label text-dim">Builds on {unit.prerequisites.join(" · ")}</p>
+                ) : null}
+              </div>
+              <div className="col-start-2 flex min-w-0 sm:col-start-3 sm:max-w-60 sm:justify-end">
+                {unit.unitResourceId ? (
+                  <Link className="rounded-md bg-panel-raised px-3 py-1.5 text-body font-medium text-paper shadow-chip hover:bg-panel-hover"
+                    href={`/book/${unit.unitResourceId}`}>Open</Link>
+                ) : <GenerateLesson courseId={course.id} index={index} label="Start lesson" />}
+              </div>
             </li>
           ))}
         </ol>

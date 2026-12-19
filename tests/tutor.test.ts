@@ -108,9 +108,18 @@ describe("CLI arguments", () => {
 
   it("starts a codex thread with the tutor instructions in its read-only sandbox", () => {
     const args = codexArgs(turn(), "/tmp/scratch");
-    expect(args).toEqual(expect.arrayContaining(["-s", "read-only", "-C", "/tmp/scratch", "-m", "gpt-6-luna"]));
+    expect(args).toEqual(expect.arrayContaining(["-s", "read-only", "-C", "/tmp/scratch"]));
     expect(args).not.toContain("-i");
     expect(args.at(-1)).toMatch(/^Be a tutor\.\n\n---\n\nExplain this passage\.$/);
+  });
+
+  it.each([null, "s1"])("pins Astra medium for Codex session %s without overriding another model", (sessionId) => {
+    const args = codexArgs(turn({ sessionId }), "/tmp/scratch");
+    const i = args.indexOf("-m");
+    expect(args.slice(i, i + 4)).toEqual(["-m", "gpt-6.3-astra", "-c", 'model_reasoning_effort="medium"']);
+    const custom = codexArgs(turn({ sessionId, model: "custom" }), "/tmp/scratch");
+    expect(custom[custom.indexOf("-m") + 1]).toBe("custom");
+    expect(custom.join(" ")).not.toContain("model_reasoning_effort");
   });
 
   it("gives codex each image as its own -i, before the -- that ends the files", () => {

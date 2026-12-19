@@ -1,7 +1,6 @@
 import { randomUUID } from "node:crypto";
 import path from "node:path";
 import {
-  depthGuidance,
   unitBudget,
   type Course,
   type CourseBook,
@@ -12,11 +11,13 @@ import {
   type SittingMinutes,
   type UnitBudget,
 } from "@/lib/shared/courses";
-import { firstObject } from "@/lib/shared/json";
 import type { ResourceCitation } from "@/lib/shared/markdown-resource";
+import type { LessonPreviewEvent } from "@/lib/shared/lesson-build";
+import { countWords as wordCount, minutesLeft } from "@/lib/shared/reading-time";
 import { normalizePublishedAt } from "@/lib/shared/resource-validator";
 import type { BookId } from "@/lib/shared/types";
 import { getConfig } from "./config";
+import { clearDraft, generateLesson, prepareCurriculum } from "./courses/generation";
 import { coursesFile, readCourses, updateCourses } from "./courses/store";
 import { scanLibrary } from "./library";
 import { readResourcePayload, resourceIdOf } from "./resources";
@@ -25,7 +26,6 @@ import { bookText } from "./search/index";
 import { readSettings } from "./settings";
 import { serializedFile, updateBookState, writeFileAtomic } from "./store";
 import { modelFor, probeProviders, PROVIDERS } from "./tutor/providers";
-import { structured } from "./tutor/structured";
 import type { Provider } from "./tutor/types";
 import { writeCourseUnitVault } from "./vault";
 
@@ -44,6 +44,7 @@ export interface RejectedSource {
 }
 
 export interface CourseDraftResult {
+  outlineKey?: string;
   name: string;
   goal: string;
   depth: CourseDepth;
@@ -57,6 +58,9 @@ export interface CourseDraftResult {
 }
 
 export interface CompilerOptions {
+  signal?: AbortSignal;
+  onProgress?: (message: string) => void;
+  onPreview?: (event: LessonPreviewEvent) => void;
   dataDir?: string;
   booksDir?: string | null;
   notesDir?: string | null;
@@ -91,8 +95,6 @@ const tokenize = (text: string): string[] =>
     .split(/\s+/)
     .filter((token) => token.length >= 3 && !STOPWORDS.has(token));
 
-const wordCount = (text: string): number => (text.trim() ? text.trim().split(/\s+/).length : 0);
-
 const slugify = (text: string): string =>
   text
     .toLowerCase()
@@ -122,17 +124,21 @@ const humanizeUrl = (rawUrl: string): string => {
 const extractUrlsAndCleanGoal = (goal: string, explicitUrls: readonly string[] = []): { cleanGoal: string; urls: string[] } => {
   const embedded = goal.match(URL_IN_TEXT_RE) ?? [];
   const allUrls = [...new Set([...explicitUrls.map((u) => u.trim()), ...embedded.map((u) => u.replace(/[.,;!?]+$/, ""))])].filter(Boolean);
+  if (allUrls.length > 8) throw new RangeError("Could not use more than 8 links in one course. Choose fewer links.");
   const stripped = goal.replace(URL_IN_TEXT_RE, " ").replace(/\s+/g, " ").trim();
-  return { cleanGoal: stripped, urls: allUrls.slice(0, 8) };
+  return { cleanGoal: stripped, urls: allUrls };
 };
 
+// Keep excerpts verbatim, including paragraph breaks and punctuation.
 const truncateToWords = (text: string, maxWords: number): string => {
-  const words = text.trim().split(/\s+/);
-  if (words.length <= maxWords) return text.trim();
-  const sliced = words.slice(0, maxWords).join(" ");
-  const lastPeriod = Math.max(sliced.lastIndexOf(". "), sliced.lastIndexOf("? "), sliced.lastIndexOf("! "));
-  if (lastPeriod > sliced.length * 0.6) return sliced.slice(0, lastPeriod + 1).trim();
-  return `${sliced.replace(/[,;:\s]+$/, "")}.`;
+  let words = 0;
+  for (const match of text.matchAll(/\S+/g)) {
+    if (++words <= maxWords) continue;
+    const prefix = text.slice(0, match.index).trim();
+    const lastBreak = prefix.search(/(?:[.!?](?=\s)|\n\n)[^.!?]*$/);
+    return lastBreak > prefix.length / 2 ? prefix.slice(0, lastBreak + 1).trim() : prefix;
+  }
+  return text.trim();
 };
 
 const deriveCourseName = (cleanGoal: string, verifiedSources: readonly CourseUnitSource[], urls: readonly string[]): string => {
@@ -225,29 +231,42 @@ const extractSubstantiveSections = async (
       const text = await bookText(entry.id, { extract: true, root: booksDir, dataDir }).catch(() => null);
       if (!text?.blocks.length) continue;
       const byChapter = new Map<string, string[]>();
-      const chapterOrder: string[] = [];
       for (const block of text.blocks) {
         const ch = (block.chapter ?? source.title).trim();
         const trimmed = block.text.trim();
         if (trimmed.length < 30) continue;
-        if (!byChapter.has(ch)) {
-          byChapter.set(ch, []);
-          chapterOrder.push(ch);
-        }
-        const bucket = byChapter.get(ch)!;
-        if (bucket.length < 18) bucket.push(trimmed);
+        if (!byChapter.has(ch)) byChapter.set(ch, []);
+        byChapter.get(ch)!.push(trimmed);
       }
-      for (const ch of chapterOrder) {
-        const body = (byChapter.get(ch) ?? []).join("\n\n").trim();
+      for (const [ch, paragraphs] of byChapter) {
+        const body = paragraphs.join("\n\n");
         const wc = wordCount(body);
         if (wc >= 60 && !isFrontmatterSection(ch, body)) {
           sections.push({ source, heading: ch, body, words: wc });
         }
-        if (sections.length >= 24) break;
       }
     }
   }
   return sections;
+};
+
+/** Group adjacent headings by reading time. Keep a complete section when it fits better on this side of a break. */
+const partitionSections = (sections: SubstantiveSection[], count: number): SubstantiveSection[][] => {
+  const groups: SubstantiveSection[][] = [];
+  let wordsLeft = sections.reduce((sum, section) => sum + section.words, 0);
+  let start = 0;
+  for (let left = Math.min(count, sections.length); left > 0; left--) {
+    const target = wordsLeft / left;
+    let end = start + 1;
+    let words = sections[start].words;
+    while (end <= sections.length - left && words + sections[end].words / 2 <= target) {
+      words += sections[end++].words;
+    }
+    groups.push(sections.slice(start, end));
+    start = end;
+    wordsLeft -= words;
+  }
+  return groups;
 };
 
 /** Resolves the AI provider for Course synthesis unless explicitly disabled (`null`) or running inside Vitest without an explicit mock. */
@@ -269,56 +288,10 @@ const resolveSynthesizer = async (
   }
 };
 
-interface AiOutlineUnit {
-  title: string;
-  concepts: string[];
-}
-
-interface AiOutlineResult {
-  name: string;
-  units: AiOutlineUnit[];
-}
-
-const OUTLINE_SYSTEM = `You design tight, high-signal, domain-specific learning courses.
-Reply with ONLY one valid JSON object matching this exact schema:
-{
-  "name": "Clean human course title (never a URL)",
-  "units": [
-    {
-      "title": "Concrete domain-specific unit title",
-      "concepts": ["3 to 4 concrete technical concepts in this unit"]
-    }
-  ]
-}
-Rules:
-- Never use generic filler titles like "Core Mental Model & Problem" or "Architecture & Key Mechanics".
-- Every unit must cover a distinct part of the subject with zero overlap.
-- Calibrate concepts to the learner's Depth (beginner, intermediate, or advanced).`;
-
-const parseAiOutline = (reply: string, expectedMin: number): AiOutlineResult | string => {
-  const json = firstObject(reply);
-  if (!json) return "No JSON object found.";
-  try {
-    const parsed = JSON.parse(json) as { name?: unknown; units?: unknown };
-    const name = typeof parsed.name === "string" ? parsed.name.trim() : "";
-    if (!name || /^https?:\/\//i.test(name)) return 'Need a clean non-URL "name".';
-    if (!Array.isArray(parsed.units) || parsed.units.length < expectedMin) {
-      return `Need at least ${expectedMin} units in "units".`;
-    }
-    const units: AiOutlineUnit[] = [];
-    for (const raw of parsed.units) {
-      const u = (raw ?? {}) as Record<string, unknown>;
-      const title = typeof u.title === "string" ? u.title.trim() : "";
-      const concepts = Array.isArray(u.concepts)
-        ? u.concepts.filter((c): c is string => typeof c === "string" && c.trim().length > 1).map((c) => c.trim()).slice(0, 5)
-        : [];
-      if (!title || concepts.length < 2) return "Each lesson needs a title and at least two concepts.";
-      units.push({ title, concepts });
-    }
-    return { name, units };
-  } catch (error) {
-    return `Invalid JSON: ${error instanceof Error ? error.message : "parse error"}`;
-  }
+// A lesson includes several batches of writing plus review and a possible revision.
+const deadline = (stage: "outline" | "lesson", signal?: AbortSignal) => {
+  const timeout = AbortSignal.timeout(stage === "outline" ? 240_000 : 600_000);
+  return signal ? AbortSignal.any([signal, timeout]) : timeout;
 };
 
 /**
@@ -336,10 +309,13 @@ export const draftCourseOutline = async (
   const booksDir = options.booksDir !== undefined ? options.booksDir : config.booksDir;
   const now = options.now ?? new Date();
   const budget = unitBudget(input.horizon, input.sittingMinutes);
+  options.signal?.throwIfAborted();
+  options.onProgress?.("Checking the topic and sources…");
 
   const { cleanGoal, urls } = extractUrlsAndCleanGoal(input.goal, input.urls);
-
-  const verifiedSources: CourseUnitSource[] = [];
+  const explicitIds = new Set(input.bookIds ?? []);
+  if (explicitIds.size > 12) throw new RangeError("Could not use more than 12 books in one course. Choose fewer books.");
+  const candidates: CourseUnitSource[] = [];
   const rejectedSources: RejectedSource[] = [];
   const seenResourceIds = new Set<string>();
 
@@ -355,8 +331,9 @@ export const draftCourseOutline = async (
     results.forEach((result, i) => {
       if (result.status === "fulfilled") {
         const imported = result.value;
+        if (seenResourceIds.has(imported.id)) return;
         seenResourceIds.add(imported.id);
-        verifiedSources.push({
+        candidates.push({
           title: imported.title,
           publishedAt: imported.publishedAt,
           resourceId: imported.id,
@@ -369,9 +346,9 @@ export const draftCourseOutline = async (
     });
   }
 
+  const requiredIds = new Set([...seenResourceIds, ...explicitIds]);
   const library = await scanLibrary(booksDir, dataDir).catch(() => []);
-  const explicitIds = new Set(input.bookIds ?? []);
-  const goalTokens = tokenize(cleanGoal || verifiedSources.map((s) => s.title).join(" "));
+  const goalTokens = tokenize(cleanGoal || candidates.map((s) => s.title).join(" "));
 
   const scoredLibrary = library
     .filter((entry) => !seenResourceIds.has(entry.id) && !entry.fileAuthor?.startsWith("Margo Course · "))
@@ -379,11 +356,11 @@ export const draftCourseOutline = async (
       const explicit = explicitIds.has(entry.id);
       const hayTokens = new Set(tokenize(`${entry.fileTitle} ${entry.fileAuthor ?? ""}`));
       const hits = goalTokens.reduce((sum, tok) => sum + (hayTokens.has(tok) ? 1 : 0), 0);
-      return { entry, score: (explicit ? 100 : 0) + hits };
+      return { entry, explicit, hits };
     })
-    .filter((item) => item.score > 0)
-    .sort((a, b) => b.score - a.score)
-    .slice(0, 5);
+    .filter((item) => item.explicit || item.hits > 0)
+    .sort((a, b) => Number(b.explicit) - Number(a.explicit) || b.hits - a.hits)
+    .slice(0, Math.max(5, explicitIds.size));
 
   for (const { entry } of scoredLibrary) {
     let publishedAt = normalizePublishedAt(entry.modifiedAt) ?? now.toISOString().slice(0, 10);
@@ -396,8 +373,7 @@ export const draftCourseOutline = async (
       }
       if (payload?.parsed.meta.canonicalUrl) url = payload.parsed.meta.canonicalUrl;
     }
-    seenResourceIds.add(entry.id);
-    verifiedSources.push({
+    candidates.push({
       title: entry.fileTitle,
       publishedAt,
       resourceId: entry.id,
@@ -405,76 +381,42 @@ export const draftCourseOutline = async (
     });
   }
 
-  const substantiveSections = await extractSubstantiveSections(verifiedSources, dataDir, booksDir);
+  const substantiveSections = await extractSubstantiveSections(candidates, dataDir, booksDir);
+  const bySource = Map.groupBy(substantiveSections, (section) => section.source);
+  const verifiedSources = [...bySource.keys()];
+  const requiredSources = verifiedSources.filter((s) => s.resourceId && requiredIds.has(s.resourceId));
+  if (requiredSources.length !== requiredIds.size) {
+    throw new RangeError("Could not read a supplied source. Check that each book or link contains readable text.");
+  }
   let courseName = deriveCourseName(cleanGoal, verifiedSources, urls);
   const desiredCount = substantiveSections.length > 1 ? Math.min(budget.unitCount, substantiveSections.length) : budget.unitCount;
 
-  // Try AI provider synthesis for rich, domain-specific outline when available.
-  let aiOutline: AiOutlineResult | null = null;
-  const synthesizer = rejectedSources.length && !verifiedSources.length ? null : await resolveSynthesizer(options);
-  if (synthesizer) {
-    const sourceDigest = substantiveSections
-      .slice(0, 12)
-      .map((s, idx) => `[${idx + 1}] (${s.source.title}, ${s.source.publishedAt.slice(0, 4)}) ${s.heading}: ${truncateToWords(s.body, 45)}`)
-      .join("\n");
-    const request = [
-      "COURSE_OUTLINE_TASK",
-      `Goal: ${cleanGoal || courseName}`,
-      `Depth: ${input.depth} (${depthGuidance(input.depth)})`,
-      `Horizon: ${input.horizon} (${desiredCount} units, ${input.sittingMinutes} min/unit)`,
-      sourceDigest ? `Verified source sections:\n${sourceDigest}` : "No external source files attached; design the course from core domain fundamentals.",
-      `Design exactly ${desiredCount} distinct, non-overlapping units.`,
-    ].join("\n\n");
-    try {
-      const controller = new AbortController();
-      const timer = setTimeout(() => controller.abort(), 35_000);
-      try {
-        aiOutline = await structured(
-          synthesizer.provider,
-          {
-            system: OUTLINE_SYSTEM,
-            request,
-            parse: (reply) => parseAiOutline(reply, 2),
-            failure: "Could not read course outline.",
-          },
-          synthesizer.model,
-          controller.signal,
-        );
-      } finally {
-        clearTimeout(timer);
-      }
-    } catch {
-      aiOutline = null;
-    }
-  }
-
-  if (aiOutline) {
-    courseName = aiOutline.name;
-  }
-
+  options.signal?.throwIfAborted();
+  const tutor = rejectedSources.length ? null : await resolveSynthesizer(options);
+  let depth = input.depth;
+  let outlineKey: string | undefined;
   const units: CourseUnit[] = [];
-  if (aiOutline) {
-    aiOutline.units.slice(0, budget.unitCount).forEach((u) => {
-      const matchedSources = verifiedSources.length ? verifiedSources.slice(0, 3) : [];
-      units.push({
-        title: u.title,
-        concepts: u.concepts,
-        weeks: input.horizon === "sprint" ? 0.5 : 1,
-        readings: [],
-        estimatedMinutes: input.sittingMinutes,
-        sources: matchedSources,
-        status: "pending",
-      });
-    });
+  if (tutor) {
+    options.onProgress?.("Designing the course around your goal…");
+    const samples = Math.max(1, Math.floor(12 / Math.max(1, bySource.size)));
+    const sourceDigest = [...bySource.values()].flatMap((sections, i) =>
+      partitionSections(sections, samples).map(([s]) => `[Source ${i + 1}] ${s.heading}: ${truncateToWords(s.body, 45)}`),
+    ).join("\n");
+    const outline = await prepareCurriculum({
+      goal: cleanGoal || courseName, depth, horizon: input.horizon, sittingMinutes: input.sittingMinutes,
+      sources: verifiedSources, requiredSources, sourceDigest,
+    }, tutor, dataDir, deadline("outline", options.signal));
+    courseName = outline.name;
+    depth = outline.depth;
+    outlineKey = outline.outlineKey;
+    units.push(...outline.units);
   } else if (substantiveSections.length) {
-    // Keep short articles together. Retain a separate lesson for each source when possible.
-    const groups = [...Map.groupBy(substantiveSections, (section) => section.source).values()];
-    const short = substantiveSections.reduce((sum, section) => sum + section.words, 0) < 500;
-    const count = Math.min(desiredCount, short ? groups.length : substantiveSections.length);
-    for (let i = 0; i < count; i++) {
-      const start = Math.floor(i * substantiveSections.length / count);
-      const end = Math.floor((i + 1) * substantiveSections.length / count);
-      const slice = short && count === groups.length ? groups[i] : substantiveSections.slice(start, end);
+    // A heading starts a new section, not necessarily a new sitting.
+    const groups = [...bySource.values()];
+    const totalWords = substantiveSections.reduce((sum, section) => sum + section.words, 0);
+    const count = Math.min(desiredCount, Math.max(groups.length, Math.ceil(totalWords / budget.targetWordsPerUnit)));
+    const lessons = count === groups.length ? groups : partitionSections(substantiveSections, count);
+    for (const slice of lessons) {
       const primary = slice[0];
       const unitTitle = primary.heading;
       const keyTerms = [...new Set(slice.flatMap((s) => tokenize(s.heading)).concat(extractTechnicalTerms(primary.body)))].slice(0, 4);
@@ -505,7 +447,8 @@ export const draftCourseOutline = async (
   return {
     name: courseName,
     goal: cleanGoal || courseName,
-    depth: input.depth,
+    depth,
+    outlineKey,
     horizon: input.horizon,
     sittingMinutes: input.sittingMinutes,
     budget,
@@ -538,10 +481,24 @@ interface CompiledExcerpt {
   quote: string;
 }
 
-/**
- * Selects distinct, substantive, non-frontmatter excerpts for a specific Unit (`unitIndex`),
- * ensuring adjacent units draw from different sections/chapters rather than repeating block 0.
- */
+// Partition each source among only the lessons that use it. A second book used
+// for one lesson must not change where its companion's chapter breaks fall.
+const lessonSections = (sections: SubstantiveSection[], unit: CourseUnit, siblings: CourseUnit[]) => {
+  const position = siblings.indexOf(unit);
+  if (!unit.objectives?.length) {
+    // A saved reading names the first heading in each group. Honor those
+    // boundaries even for older outlines that divided the book differently.
+    const start = sections.findIndex((s) => s.heading === unit.title);
+    const next = siblings[position + 1];
+    const end = sections.findIndex((s, i) => i > start && s.heading === next?.title);
+    if (start >= 0 && (end >= 0 || !next) && siblings.every((u) => u === unit || u.title !== unit.title)) {
+      return sections.slice(start, end >= 0 ? end : undefined);
+    }
+  }
+  const groups = partitionSections(sections, siblings.length);
+  return groups[position % groups.length];
+};
+
 const collectExcerptsForUnit = async (
   course: Course,
   unitIndex: number,
@@ -554,136 +511,33 @@ const collectExcerptsForUnit = async (
   if (!sources.length) return [];
 
   const allSections = await extractSubstantiveSections(sources, dataDir, booksDir);
-  if (!allSections.length) return [];
-
-  const unitCount = course.units.length;
-  const sourceIds = new Set(sources.map((source) => source.resourceId));
-  const soleUse = !course.units.some((u, i) => i !== unitIndex && u.sources?.some((s) => sourceIds.has(s.resourceId)));
-  const titleLower = unit.title.toLowerCase();
-  const unitKeywords = new Set([...tokenize(unit.title), ...unit.concepts.flatMap(tokenize)]);
-
-  // 1. Prefer exact heading match for this unit first, then partition sections cleanly by unitIndex.
-  const otherUnitTitles = new Set(
-    course.units.filter((_, idx) => idx !== unitIndex).map((u) => u.title.toLowerCase()),
-  );
-  const exact = allSections.filter((s) => s.heading.toLowerCase() === titleLower);
-  const perUnit = Math.max(1, Math.floor(allSections.length / unitCount));
-  const start = Math.min(allSections.length - 1, unitIndex * perUnit);
-  const partitioned =
-    unitIndex === unitCount - 1
-      ? allSections.slice(start)
-      : allSections.slice(start, Math.max(start + 1, start + perUnit));
-
-  // Score remaining sections by keyword relevance while keeping unitIndex partition primary for distinctness.
-  const basePool = soleUse ? allSections : exact.length
-    ? [...exact]
-    : partitioned.length
-      ? [...partitioned]
-      : [...allSections]
-          .map((section) => {
-            const hay = `${section.heading} ${section.body}`.toLowerCase();
-            let score = 0;
-            for (const kw of unitKeywords) if (hay.includes(kw)) score += 2;
-            return { section, score };
-          })
-          .sort((a, b) => b.score - a.score)
-          .slice(0, 2)
-          .map((item) => item.section);
-
-  // Enrich thin single-section units with unassigned sections (not owned by another unit)
-  // or a distinct-source section so each Unit meets substantive depth without duplicating sibling units.
-  const chosenPool = [...basePool];
-  const poolWords = () => chosenPool.reduce((sum, s) => sum + wordCount(s.body), 0);
-  if (chosenPool.length < 2 && poolWords() < 160) {
-    const usedKeys = new Set(chosenPool.map((s) => `${s.source.resourceId ?? s.source.url}::${s.heading.toLowerCase()}`));
-    const unassigned = allSections.filter((s) => {
-      const key = `${s.source.resourceId ?? s.source.url}::${s.heading.toLowerCase()}`;
-      if (usedKeys.has(key)) return false;
-      return !otherUnitTitles.has(s.heading.toLowerCase());
-    });
-    // Distribute unassigned sections deterministically by unitIndex so sibling units don't pick the same extra section.
-    if (unassigned.length) {
-      const extra = unassigned[unitIndex % unassigned.length];
-      chosenPool.push(extra);
+  const bySource = Map.groupBy(allSections, (s) => s.source);
+  const excerpts: CompiledExcerpt[] = [];
+  const limit = Math.floor(budget.maxWordsPerUnit / sources.length);
+  for (const source of sources) {
+    const siblings = course.units.filter((u) => u.sources?.some((s) => s.resourceId === source.resourceId));
+    const sections = bySource.get(source);
+    const selected = sections ? lessonSections(sections, unit, siblings) : [];
+    let used = 0;
+    for (const section of selected) {
+      const body = section.body.replace(/^#+\s+.*$/gm, "").trim();
+      if (!body) continue;
+      const overhead = wordCount(section.heading) + wordCount(source.title) + 2;
+      const remaining = limit - used - overhead;
+      if (used && remaining < 35) break;
+      const excerpt = truncateToWords(body, Math.max(35, remaining));
+      // Show a complete paragraph, or a complete sentence from a very large block.
+      const paragraph = excerpt.split(/\n\n/).find((p) => p.length >= 25) ?? excerpt;
+      const quote = paragraph.length <= 900 ? paragraph : paragraph.split(/(?<=[.!?])\s+/).find((s) => s.length >= 25) ?? paragraph;
+      excerpts.push({ source, heading: section.heading, excerpt, quote });
+      used += wordCount(excerpt) + overhead;
+      if (used >= budget.targetWordsPerUnit / sources.length || section.words > remaining) break;
     }
+    if (!used) throw new Error("Could not read one of this lesson's sources. Restore it and try again.");
   }
-
-  const selected = chosenPool.slice(0, soleUse ? 8 : 3);
-  const maxExcerptWords = Math.max(180, Math.floor(budget.targetWordsPerUnit / Math.max(1, selected.length)));
-
-  return selected.map((section) => {
-    const cleaned = truncateToWords(section.body.replace(/^#+\s+.*$/gm, "").trim(), maxExcerptWords);
-    const sentences = cleaned.split(/(?<=[.!?])\s+/).filter((s) => s.length >= 25);
-    const quote = (sentences[0] ?? cleaned.slice(0, 200)).slice(0, 220);
-    return {
-      source: section.source,
-      heading: section.heading,
-      excerpt: cleaned,
-      quote,
-    };
-  });
+  return excerpts;
 };
 
-interface AiUnitContent {
-  sections: { heading: string; body: string }[];
-  takeaways: string[];
-  glances: { term: string; kind: "core" | "background"; meaning: string }[];
-}
-
-const UNIT_SYNTH_SYSTEM = `You write concise, high-signal, deeply technical Course Units for an active learner.
-Reply with ONLY one valid JSON object matching this exact schema:
-{
-  "sections": [
-    { "heading": "Specific section heading", "body": "140-260 words of clear, concrete teaching prose with mechanisms, examples, and trade-offs. When source excerpts are provided, include inline [#cite-1] style links like [source claim](#cite-1)." }
-  ],
-  "takeaways": ["3 to 4 crisp, domain-specific factual takeaways (never generic filler)"],
-  "glances": [
-    { "term": "Technical term used in the sections", "kind": "core or background", "meaning": "One clear 1-sentence domain definition" }
-  ]
-}
-Rules:
-- Write 2 to 3 substantive sections totaling the target word count.
-- Include at least 3 glances (at least 1 core).
-- Never write placeholder filler, meta-commentary, or copyright text.`;
-
-const parseAiUnitContent = (reply: string): AiUnitContent | string => {
-  const json = firstObject(reply);
-  if (!json) return "No JSON object found.";
-  try {
-    const raw = JSON.parse(json) as Record<string, unknown>;
-    const sections = Array.isArray(raw.sections)
-      ? raw.sections
-          .map((s) => {
-            const o = (s ?? {}) as Record<string, unknown>;
-            return {
-              heading: typeof o.heading === "string" ? o.heading.trim() : "",
-              body: typeof o.body === "string" ? o.body.trim() : "",
-            };
-          })
-          .filter((s) => s.heading && wordCount(s.body) >= 40)
-      : [];
-    if (!sections.length) return 'Need at least 1 substantive section in "sections".';
-
-    const takeaways = Array.isArray(raw.takeaways)
-      ? raw.takeaways.filter((t): t is string => typeof t === "string" && t.trim().length > 12).map((t) => t.trim()).slice(0, 6)
-      : [];
-    const glances = Array.isArray(raw.glances)
-      ? raw.glances
-          .map((g) => {
-            const o = (g ?? {}) as Record<string, unknown>;
-            return {
-              term: typeof o.term === "string" ? o.term.trim() : "",
-              kind: (o.kind === "core" ? "core" : "background") as "core" | "background",
-              meaning: typeof o.meaning === "string" ? o.meaning.trim() : "",
-            };
-          })
-          .filter((g) => g.term.length >= 2 && g.meaning.length >= 15)
-      : [];
-    return { sections, takeaways, glances };
-  } catch (error) {
-    return `Invalid JSON: ${error instanceof Error ? error.message : "parse error"}`;
-  }
-};
 
 /** Extracts sentences for offline definitions. */
 const extractSentences = (text: string): string[] =>
@@ -756,6 +610,11 @@ const compileUnit = async (
 
   const unit = course.units[unitIndex];
   if (!unit) throw new Error(`Unit ${unitIndex + 1} does not exist in course ${course.id}.`);
+  options.signal?.throwIfAborted();
+  options.onPreview?.({ outline: {
+    course: course.name, lessons: course.units.map((u) => u.title),
+    index: unitIndex, objectives: unit.objectives ?? [],
+  } });
 
   const depth: CourseDepth = course.depth ?? "intermediate";
   const horizon: CourseHorizon = course.horizon ?? "focused";
@@ -780,46 +639,18 @@ const compileUnit = async (
     verifiedSnapshot: Boolean(ex.source.resourceId),
   }));
 
-  // Try AI provider synthesis for rich instructional prose and definitions.
-  let aiContent: AiUnitContent | null = null;
-  const synthesizer = await resolveSynthesizer(options);
-  if (synthesizer) {
-    const excerptBlock = excerpts
-      .map((ex, idx) => `[#cite-${idx + 1}] Source: ${ex.source.title} (${ex.source.publishedAt.slice(0, 4)}) — ${ex.heading}\n${ex.excerpt}`)
-      .join("\n\n");
-    const request = [
-      `Course: ${course.name}`,
-      `Goal: ${course.goal}`,
-      `Unit ${unitIndex + 1} of ${course.units.length}: ${unit.title}`,
-      `Target concepts: ${unit.concepts.join(", ")}`,
-      `Depth: ${depth} (${depthGuidance(depth)})`,
-      `Target length: ~${Math.min(700, Math.max(240, budget.targetWordsPerUnit))} words across 2-3 clear sections (hard cap ${budget.maxWordsPerUnit} words).`,
-      excerptBlock
-        ? `Primary source excerpts (ground claims in these and cite them with [short claim](#cite-1), etc.):\n\n${excerptBlock}`
-        : "No external excerpts attached; write accurate, concrete, deeply educational explanations with worked examples and trade-offs.",
-    ].join("\n\n");
-    try {
-      const controller = new AbortController();
-      const timer = setTimeout(() => controller.abort(), 45_000);
-      try {
-        aiContent = await structured(
-          synthesizer.provider,
-          {
-            system: UNIT_SYNTH_SYSTEM,
-            request,
-            parse: parseAiUnitContent,
-            failure: "Could not read synthesized unit content.",
-          },
-          synthesizer.model,
-          controller.signal,
-        );
-      } finally {
-        clearTimeout(timer);
-      }
-    } catch {
-      aiContent = null;
-    }
+  options.signal?.throwIfAborted();
+  const tutor = await resolveSynthesizer(options);
+  if (!tutor && unit.objectives?.length) {
+    throw new Error("Could not reach your tutor to write this lesson. Please reconnect and try again.");
   }
+  const aiContent = tutor ? await generateLesson({
+    ...tutor, course, index: unitIndex, signal: deadline("lesson", options.signal),
+    sourceGroups: [...Map.groupBy(excerpts.map((_, i) => i + 1), (n) => excerpts[n - 1].source.resourceId).values()],
+    excerpts: excerpts.map((ex, i) => `[#cite-${i + 1}] ${ex.source.title} — ${ex.heading}\n${ex.excerpt}`),
+  }, dataDir, options.onProgress, options.onPreview) : null;
+  options.signal?.throwIfAborted();
+  options.onProgress?.(aiContent ? "Saving the reviewed lesson…" : "Preparing a reading from your sources…");
 
   const publishedAt = normalizePublishedAt(now.toISOString()) ?? now.toISOString().slice(0, 10);
   const unitTitleFull = `Lesson ${unitIndex + 1}: ${unit.title}`;
@@ -840,35 +671,21 @@ const compileUnit = async (
   ];
 
   const compiledSections: { heading: string; body: string }[] = [];
-  let usedWords = wordCount(lines.join("\n"));
-
   if (aiContent) {
     for (const sec of aiContent.sections) {
-      const remaining = Math.max(120, budget.maxWordsPerUnit - usedWords);
-      const bounded = truncateToWords(sec.body, remaining);
-      compiledSections.push({ heading: sec.heading, body: bounded });
-      lines.push(`## ${sec.heading}`, "", bounded, "");
-      usedWords += wordCount(bounded) + 6;
-    }
-    if (citations.length && !/\(#cite-\d+\)/.test(lines.join("\n"))) {
-      lines.push(`Primary reference: [${citations[0].title} (${citations[0].publishedAt?.slice(0, 4) ?? publishedAt.slice(0, 4)})](#cite-1).`, "");
+      compiledSections.push(sec);
+      lines.push(`## ${sec.heading}`, "", sec.body, "");
     }
   } else if (excerpts.length) {
+    lines.push("*Selected readings from your sources.*", "");
     excerpts.forEach((ex, i) => {
-      const remaining = Math.max(120, budget.maxWordsPerUnit - usedWords);
-      const bounded = truncateToWords(ex.excerpt, remaining);
       const citeNum = i + 1;
-      const bodyWithCite = `${bounded} [${ex.source.title} (${ex.source.publishedAt.slice(0, 4)})](#cite-${citeNum})`;
+      const bodyWithCite = `${ex.excerpt} [${ex.source.title} (${ex.source.publishedAt.slice(0, 4)})](#cite-${citeNum})`;
       compiledSections.push({ heading: ex.heading, body: bodyWithCite });
       lines.push(`## ${ex.heading}`, "", bodyWithCite, "");
-      usedWords += wordCount(bounded) + 12;
     });
   } else {
     throw new Error("Could not write this lesson. Check your tutor connection or try another source.");
-  }
-
-  if (aiContent?.takeaways.length) {
-    lines.push("## Key takeaways", "", ...aiContent.takeaways.map((text) => `- ${text}`), "");
   }
 
   const unitMarkdown = lines.join("\n");
@@ -883,7 +700,12 @@ const compileUnit = async (
     citations,
   };
   const glances = buildUnitGlances(unit, compiledSections, aiContent?.glances);
+  const readingTime = minutesLeft(compiledSections.reduce((sum, s) => sum + wordCount(s.body), 0), 1);
 
+  options.signal?.throwIfAborted();
+  if (!creating && !(await readCourses(dataDir)).courses.some((c) => c.id === course.id)) {
+    throw new Error("This course was removed.");
+  }
   await Promise.all([
     writeFileAtomic(absSourcePath, unitMarkdown),
     writeFileAtomic(absMetaPath, JSON.stringify(sidecarMeta, null, 2)),
@@ -931,6 +753,8 @@ const compileUnit = async (
             ? {
                 ...u,
                 unitResourceId: resourceId,
+                estimatedMinutes: (readingTime ?? 0) + budget.checkMinutes,
+                lessonKind: aiContent ? "generated" as const : "reading" as const,
                 status: "ready" as const,
                 readings: [{ book: unitBookKey, chapters: [{ title: u.title, inBook: true }] }],
               }
@@ -942,6 +766,7 @@ const compileUnit = async (
     dataDir,
   );
 
+  if (aiContent) await clearDraft(dataDir, aiContent.id);
   return resourceId;
 };
 
@@ -978,13 +803,8 @@ export const createAndCompileCourse = async (
     depth: draft.depth,
     horizon: draft.horizon,
     sittingMinutes: draft.sittingMinutes,
-    weeklyHours: Math.round(((draft.sittingMinutes * 5) / 60) * 10) / 10,
-    timeline:
-      draft.horizon === "sprint"
-        ? "2–4 hours"
-        : draft.horizon === "focused"
-          ? "1–2 weeks"
-          : "1+ month",
+    weeklyHours: null,
+    timeline: null,
     books: draft.books,
     units: draft.units.map((unit) => ({ ...unit, status: "pending" })),
     createdAt: now,
@@ -992,6 +812,7 @@ export const createAndCompileCourse = async (
   };
 
   const unit1ResourceId = await compileUnit(initialCourse, 0, options, true);
+  if (draft.outlineKey) await clearDraft(dataDir, draft.outlineKey);
   const course = (await readCourses(dataDir)).courses.find((c) => c.id === courseId);
   if (!course) throw new Error("This course was removed.");
   return { course, unit1ResourceId };

@@ -171,6 +171,8 @@ The `data/` folder is the real record. Git ignores it. Back it up if your notes 
 
 You can have the same book open in two windows, say a browser tab and the Mac app. When you switch back to one, it shows what the other changed: your place, highlights, notes, cards, chats and settings. Your own changes never reload your window. Your place is saved the moment you leave a window, so the other one starts from there.
 
+Margo defaults to Codex with GPT-6.3 Astra and medium reasoning when Codex is available. A saved tutor choice takes priority. The reasoning setting applies only to Margo's Astra calls.
+
 To use a different model, add it to `data/settings.json` under the tutor's name (`claude`, `codex` or `api`). For example, `"models": { "claude": "claude-opus-5-5" }`.
 
 ## Agents

@@ -1,5 +1,7 @@
 import type { ProviderId } from "./types";
 
+export const CODEX_DEFAULT_MODEL = "gpt-6.3-astra";
+
 export interface TutorModel {
   id: string;
   label: string;
@@ -24,9 +26,11 @@ export const TUTOR_MODELS: Partial<Record<ProviderId, TutorModel[]>> = {
 
 /** What runs when the reader hasn't chosen: the label shown for the "default" choice. */
 export const DEFAULT_MODEL_LABEL: Partial<Record<ProviderId, string>> = {
+  codex: "GPT-6.3 Astra · Medium",
   claude: "Claude Code's default",
   api: "Default (Sonnet 5.5)",
 };
 
 export const isTutorModel = (provider: ProviderId, model: unknown): model is string =>
-  typeof model === "string" && (TUTOR_MODELS[provider]?.some((m) => m.id === model) ?? false);
+  provider === "codex" ? model === CODEX_DEFAULT_MODEL
+    : typeof model === "string" && (TUTOR_MODELS[provider]?.some((m) => m.id === model) ?? false);

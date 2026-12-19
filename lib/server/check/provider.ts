@@ -1,6 +1,6 @@
+import { CODEX_DEFAULT_MODEL } from "@/lib/shared/models";
 import type { ProviderId } from "@/lib/shared/types";
 import { readSettings } from "../settings";
-import { CODEX_DEFAULT_MODEL } from "../tutor/codex";
 import { isProviderId, PROVIDERS, probeProvider, probeProviders } from "../tutor/providers";
 import type { Provider } from "../tutor/types";
 

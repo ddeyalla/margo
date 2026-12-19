@@ -112,6 +112,12 @@ describe("folder settings", () => {
     expect((await readSettings()).models).toEqual({ api: "claude-opus-5-5" });
   });
 
+  it("persists Astra as the Codex model for Margo", async () => {
+    const choice = { provider: "codex", models: { codex: "gpt-6.3-astra" } };
+    expect((await patch(choice)).status).toBe(200);
+    expect(await readSettings()).toMatchObject(choice);
+  });
+
   it("refuses a model the tutor doesn't offer, and saves nothing", async () => {
     for (const models of [{ claude: "gpt-6-luna" }, { codex: "gpt-6-luna" }, { nobody: "claude-opus-5-5" }, { api: 4 }]) {
       expect((await patch({ models })).status).toBe(400);

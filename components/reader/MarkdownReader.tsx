@@ -38,6 +38,7 @@ import { normalizeText, trimAfter, trimBefore } from "@/lib/shared/context";
 import {
   findGlanceSpans,
   linkifyCitations,
+  splitMarkdownBlocks,
   type MarkdownBlock,
   type ParsedMarkdownResource,
   type ResourceCitation,
@@ -298,6 +299,44 @@ const BLOCK_COMPONENTS: Components = {
   a: BlockLink,
 };
 
+/** Upgrade math and syntax highlighting lazily when the text uses them. */
+function useReaderPlugins(body: string) {
+  const [loaded, setLoaded] = useState<Enhancers | null>(() => enhancers.current());
+  const needed = needsEnhancers(body);
+  useEffect(() => {
+    if (!needed || loaded) return;
+    let active = true;
+    void enhancers.load().then((next) => {
+      if (active && next) setLoaded(next);
+    });
+    return () => {
+      active = false;
+    };
+  }, [needed, loaded]);
+  return needed && loaded ? loaded.rehypePlugins : plainRehype;
+}
+
+// Keep draft references readable without opening links or loading remote content.
+const DRAFT_COMPONENTS: Components = {
+  ...BLOCK_COMPONENTS,
+  a: ({ children }) => <>{children}</>,
+  img: ({ alt }) => <>{alt}</>,
+  pre: plainComponent("pre", preClass),
+};
+
+/** Draft block positions are for the handoff to the published reader only. */
+export const DraftProse = memo(function DraftProse({ body, firstBlock }: { body: string; firstBlock: number }) {
+  const { blocks } = useMemo(() => splitMarkdownBlocks(body), [body]);
+  const plugins = useReaderPlugins(body);
+  return blocks.map((block) => (
+    <div key={block.index} data-draft-block={firstBlock + block.index} className="my-3.5">
+      <ReactMarkdown skipHtml remarkPlugins={remarkPlugins} rehypePlugins={plugins} components={DRAFT_COMPONENTS}>
+        {block.raw}
+      </ReactMarkdown>
+    </div>
+  ));
+});
+
 interface BlockHighlightBox {
   id: string;
   made: boolean;
@@ -404,7 +443,7 @@ export function MarkdownReader({
   const [loadedResource, setLoadedResource] = useState<{ bookId: string; data: ClientResourcePayload } | null>(null);
   const payload = loadedResource?.bookId === bookId ? loadedResource.data : null;
 
-  const [loadedEnhancers, setLoadedEnhancers] = useState<Enhancers | null>(() => enhancers.current());
+  const rehypePlugins = useReaderPlugins(payload?.parsed.body ?? "");
   const [highlights, setHighlights] = useState<Map<string, { highlight: Highlight; made: boolean }>>(() => new Map());
   const [layoutTick, setLayoutTick] = useState(0);
   const [activePeek, setActivePeek] = useState<{ bookId: string; peek: CitationPeek } | null>(null);
@@ -448,19 +487,6 @@ export function MarkdownReader({
     })();
     return () => controller.abort();
   }, [bookId, emitError]);
-
-  /* Upgrade math and syntax highlighting lazily when the resource body uses them. */
-  const wantsEnhancers = payload ? needsEnhancers(payload.parsed.body) : false;
-  useEffect(() => {
-    if (!wantsEnhancers || loadedEnhancers) return;
-    let active = true;
-    void enhancers.load().then((next) => {
-      if (active && next) setLoadedEnhancers(next);
-    });
-    return () => {
-      active = false;
-    };
-  }, [wantsEnhancers, loadedEnhancers]);
 
   const toc = useMemo<TocEntry[]>(() => {
     if (!payload) return [];
@@ -1009,7 +1035,6 @@ export function MarkdownReader({
   const fontStyle: CSSProperties | undefined = font ? { fontFamily: cssFamily(font) } : undefined;
   const meta = payload?.parsed.meta;
   const provenance = [meta?.author, meta?.publishedAt].filter(Boolean).join(" · ");
-  const rehypePlugins = wantsEnhancers && loadedEnhancers ? loadedEnhancers.rehypePlugins : plainRehype;
 
   return (
     <div

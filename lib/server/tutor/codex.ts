@@ -1,18 +1,13 @@
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { IMAGE_EXTENSIONS } from "@/lib/shared/attachments";
+import { CODEX_DEFAULT_MODEL } from "@/lib/shared/models";
 import type { TurnUsage } from "@/lib/shared/types";
 import { tokenCount } from "@/lib/shared/usage";
 import { isObject } from "../validate";
 import { cliInput } from "./prompt";
 import { lastErrorLine, parseJsonLine, runQuiet, scratchDir, streamCli } from "./process";
 import type { Provider, TutorEvent, TutorImage, TutorTurn } from "./types";
-
-/**
- * The model when settings name none. The CLI's own default may be one a
- * ChatGPT sign-in can't use, which fails every turn.
- */
-export const CODEX_DEFAULT_MODEL = "gpt-6-luna";
 
 /**
  * A read-only run in an empty folder. Codex has no system-prompt flag, so a new
@@ -24,15 +19,18 @@ export const CODEX_DEFAULT_MODEL = "gpt-6-luna";
  */
 export const codexArgs = (turn: TutorTurn, cwd: string, images: string[] = [], mcpServers: string[] = []): string[] => {
   const model = turn.model ?? CODEX_DEFAULT_MODEL;
+  // Keep Margo's effort independent of the reader's global Codex configuration.
+  const modelArgs = ["-m", model];
+  if (model === CODEX_DEFAULT_MODEL) modelArgs.push("-c", 'model_reasoning_effort="medium"');
   const { text } = cliInput(turn);
   const imageArgs = images.flatMap((file) => ["-i", file]);
   /* The tutor is read-only. Margo's own MCP server, with its write tools, must not load in it. */
   const mcpArgs = mcpServers.flatMap((name) => ["-c", `mcp_servers.${name}.enabled=false`]);
   if (turn.sessionId) {
-    return ["exec", "resume", "--json", "--skip-git-repo-check", "-c", 'sandbox_mode="read-only"', ...mcpArgs, "-m", model, ...imageArgs, "--", turn.sessionId, text];
+    return ["exec", "resume", "--json", "--skip-git-repo-check", "-c", 'sandbox_mode="read-only"', ...mcpArgs, ...modelArgs, ...imageArgs, "--", turn.sessionId, text];
   }
   const prompt = `${turn.system}\n\n---\n\n${text}`;
-  return ["exec", "--json", "--skip-git-repo-check", "-s", "read-only", "-C", cwd, ...mcpArgs, "-m", model, ...imageArgs, "--", prompt];
+  return ["exec", "--json", "--skip-git-repo-check", "-s", "read-only", "-C", cwd, ...mcpArgs, ...modelArgs, ...imageArgs, "--", prompt];
 };
 
 /** Writes a run's images into a folder of their own inside the scratch folder, never near the books. */

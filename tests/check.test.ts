@@ -325,7 +325,7 @@ describe("the two tools", () => {
   const context = { caller: "test", now: new Date() };
   it("refuse arguments they can't use before any model runs", async () => {
     await expect(runTool(verifyItemTool, { question: "q", expected: "a" }, context)).rejects.toThrow(/"passage" is required/);
-    await expect(runTool(verifyItemTool, { question: "q", expected: "a", passage: "p", provider: "gemini" }, context)).rejects.toThrow(/must be one of: claude, codex, api/);
+    await expect(runTool(verifyItemTool, { question: "q", expected: "a", passage: "p", provider: "gemini" }, context)).rejects.toThrow(/must be one of: codex, claude, api/);
     await expect(runTool(gradeAnswerTool, { question: "q", answer: "a", passage: "p" }, context)).rejects.toThrow(ToolError);
     await expect(runTool(gradeAnswerTool, { question: "q", answer: "a", passage: "p", rubric: [1] }, context)).rejects.toThrow(/short sentence/);
     await expect(runTool(gradeAnswerTool, { question: "q", answer: "a", passage: "p", rubric: [] }, context)).rejects.toThrow(/"rubric" must list one to 4/);

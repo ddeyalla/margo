@@ -1,4 +1,4 @@
-import { mkdtemp, readdir, readFile, rm } from "node:fs/promises";
+import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
@@ -11,6 +11,7 @@ import type { Provider } from "@/lib/server/tutor/types";
 import { evaluateCompiledCourse, type CompiledUnitArtifact } from "@/lib/shared/course-eval";
 import type { Course } from "@/lib/shared/courses";
 import type { BookId } from "@/lib/shared/types";
+import { makeEpub } from "./fixtures/books";
 
 const tempDirs: string[] = [];
 const makeTempDir = async (prefix: string) => {
@@ -27,35 +28,16 @@ afterEach(async () => {
 });
 
 const loadUnitArtifacts = async (course: Course, dataDir: string): Promise<CompiledUnitArtifact[]> => {
-  const resRoot = path.join(dataDir, "resources");
-  const slugs = await readdir(resRoot).catch(() => []);
   const artifacts: CompiledUnitArtifact[] = [];
-
-  for (let i = 0; i < course.units.length; i++) {
-    const unit = course.units[i];
+  for (const [i, unit] of course.units.entries()) {
     const id = unit.unitResourceId;
-    let bodyMarkdown = "";
-    let citations: CompiledUnitArtifact["citations"] = [];
-    let glances: Record<string, string> = {};
-    let quiz = null;
-
-    if (id) {
-      const bookEntry = course.books.find((b) => b.bookId === id);
-      const state = await readBookState(id, dataDir).catch(() => null);
-      quiz = state?.quizzes[0] ?? null;
-
-      // Locate the source.md for this unit
-      for (const slug of slugs) {
-        const absPath = path.join(resRoot, slug, "source.md");
-        const payload = await readResourcePayload(id, absPath, dataDir).catch(() => null);
-        if (payload && (payload.parsed.meta.title === bookEntry?.title || slug.includes(`unit-${String(i + 1).padStart(2, "0")}`))) {
-          bodyMarkdown = await readFile(absPath, "utf8");
-          citations = payload.citations;
-          glances = payload.glances;
-          break;
-        }
-      }
-    }
+    const state = id ? await readBookState(id, dataDir) : null;
+    const absPath = state?.meta?.relPath ? path.join(dataDir, state.meta.relPath) : null;
+    const payload = id && absPath ? await readResourcePayload(id, absPath, dataDir) : null;
+    const bodyMarkdown = absPath ? await readFile(absPath, "utf8") : "";
+    const citations = payload?.citations ?? [];
+    const glances = payload?.glances ?? {};
+    const quiz = state?.quizzes[0] ?? null;
 
     artifacts.push({
       unitIndex: i,
@@ -140,11 +122,34 @@ describe("Course Quality Evaluator — Negative control & benchmark suite", () =
     expect(failedIds).toContain("unique_unit_ids");
     expect(failedIds).toContain("clean_course_title");
     expect(failedIds).toContain("no_boilerplate_slop");
-    expect(failedIds).toContain("substantive_word_floor");
+    expect(failedIds).toContain("lesson_structure");
     expect(failedIds).toContain("unit_distinctness");
     expect(failedIds).toContain("clean_lesson_copy");
     expect(failedIds).toContain("useful_glances");
     expect(failedIds).toContain("grounded_unit_quiz");
+  });
+
+  it("scores structure independently of chapter length, catches copies and ignores headings in code", () => {
+    const id = "a".repeat(40) as BookId;
+    const course: Course = {
+      id: "changes", name: "Recovery gains", goal: "Explain how to recover a loss.", planId: null,
+      level: "beginner", weeklyHours: null, sittingMinutes: 15, timeline: null, books: [], createdAt: "", updatedAt: "",
+      units: [{ title: "Changing bases", concepts: ["Base", "Gain"], weeks: null, readings: [], unitResourceId: id, lessonKind: "generated" }],
+    };
+    const score = (bodyMarkdown: string) => evaluateCompiledCourse(course, [{
+      unitIndex: 0, title: course.units[0].title, resourceId: id, bodyMarkdown, citations: [], quiz: null,
+      glances: { base: "Kind: core\nThe amount a percentage is applied to.", gain: "Kind: core\nThe increase relative to a starting amount." },
+    }]);
+    const explain = "A loss reduces the base.\n\nA matching percentage gain then adds a smaller amount.";
+    const worked = "A 20% fall takes 100 to 80.\n\nRegaining 20 takes 20 / 80 = 25%. Adding 20% to 80 would stop at 96.";
+    const transfer = "How can 50 recover to 100?\n\nThe gain must be 100% because the missing 50 equals the remaining base.";
+    const chapter = `## Base\n\n${explain}\n\n## Loss\n\n${worked}\n\n## Recovery\n\n${transfer}`;
+    const table = Array.from({ length: 1000 }, (_, i) => `| ${i + 1} | ${100 / (i + 1)}% |`).join("\n");
+    expect(score(chapter).score).toBe(100);
+    expect(score(chapter + "\n\n| Base | Gain to add one |\n|---|---|\n" + table).score).toBe(100);
+    expect(score(chapter.replace(transfer, worked)).failedGates.map((g) => g.id)).toEqual(["distinct_sections"]);
+    expect(score("~~~md\n" + chapter + "\n~~~").failedGates.map((g) => g.id)).toContain("lesson_structure");
+    expect(evaluateCompiledCourse(course, []).passedAllGates).toBe(false);
   });
 
   it("Benchmark 1: URL pasted directly into Goal box (HuggingFace Space) scrapes raw README and keeps a short article together", async () => {
@@ -204,6 +209,8 @@ describe("Course Quality Evaluator — Negative control & benchmark suite", () =
     expect(report.failedGates, JSON.stringify(report.failedGates, null, 2)).toEqual([]);
     expect(report.passedAllGates).toBe(true);
     expect(report.score).toBe(100);
+    const mismatched = { ...artifacts[0], bodyMarkdown: artifacts[0].bodyMarkdown.replace("#cite-1", "#cite-999") };
+    expect(evaluateCompiledCourse(course, [mismatched]).failedGates.map((g) => g.id)).toEqual(["real_source_grounding"]);
   });
 
   it("Benchmark 2: Topic with multi-section local resources skips copyright/frontmatter without padding a short article", async () => {
@@ -261,126 +268,134 @@ describe("Course Quality Evaluator — Negative control & benchmark suite", () =
     expect(report.score).toBe(100);
   });
 
-  it("Benchmark 3: Zero-source topic synthesized via AI provider produces rich, distinct, depth-calibrated units", async () => {
-    const dataDir = await makeTempDir("margo-eval-ai-");
+  it("keeps consecutive chapters and later paragraphs of a long book in the assigned lessons", async () => {
+    const dataDir = await makeTempDir("margo-book-course-");
+    const booksDir = await makeTempDir("margo-book-shelf-");
+    const options = { dataDir, booksDir, notesDir: null, synthesizeProvider: null };
+    const chapters = Array.from({ length: 30 }, (_, i) => ({
+      title: `Watershed ${i + 1}`,
+      paragraphs: Array.from({ length: 30 }, (_, j) =>
+        `At station ${i + 1} on day ${j + 1}, the channel carried sediment downstream. The discharge increased after sustained rainfall over the upper basin, flooding the adjacent meadow.`),
+    }));
+    await writeFile(path.join(booksDir, "Hydrology.epub"), makeEpub(chapters));
+    const draft = await draftCourseOutline({
+      goal: "Hydrology", depth: "intermediate", horizon: "focused", sittingMinutes: 30,
+    }, options);
+    const { course } = await createAndCompileCourse(draft, options);
+    expect(course.units).toHaveLength(5);
+    await openLesson(course.id, 4, options);
+    const [saved] = (await readCourses(dataDir)).courses;
+    const lessons = await loadUnitArtifacts(saved, dataDir);
+    expect(saved.units[4].lessonKind).toBe("reading");
+    expect(lessons[0].bodyMarkdown).toContain("station 1 on day 25");
+    expect(lessons[0].bodyMarkdown).toContain("station 6 on day 25");
+    expect(lessons[0].bodyMarkdown).not.toContain("station 7 on day");
+    expect(lessons[4].bodyMarkdown).toContain("station 30 on day 25");
+    expect(lessons[4].citations).toHaveLength(6);
+  });
 
-    const mockProvider: Provider = {
-      id: "claude",
-      label: "Mock Claude",
-      probe: async () => ({ status: "ready", detail: "Mock", version: "1.0" }),
-      async *run({ request, messages }: { system: string; messages: { role: string; content: string }[]; sessionId: string | null; model: string | null; request?: string }) {
-        const prompt = request ?? messages[0]?.content ?? "";
-        if (prompt.includes("COURSE_OUTLINE_TASK")) {
-          yield {
-            type: "text",
-            delta: JSON.stringify({
-              name: "PostgreSQL MVCC and Vacuum Internals",
-              units: [
-                {
-                  title: "Tuple Visibility, Transaction IDs, and Snapshots",
-                  concepts: ["xmin and xmax", "Snapshot isolation", "Tuple header"],
-                  predictionPrompt: "When two transactions read the same row while one updates it, how does PostgreSQL avoid blocking readers?",
-                  predictionAnswerHint: "Answered in Section 1: Tuple Headers and Snapshot Rules.",
-                },
-                {
-                  title: "Dead Tuples, Autovacuum, and Transaction ID Wraparound",
-                  concepts: ["Dead tuples", "Autovacuum worker", "Transaction ID wraparound"],
-                  predictionPrompt: "What happens to table size and query speed if UPDATE-heavy tables are never vacuumed?",
-                  predictionAnswerHint: "Answered in Section 1: Why Dead Tuples Accumulate.",
-                },
-              ],
-            }),
-          };
+  it("Benchmark 3: writes one chapter at a time and repairs only the example the reviewer flagged", async () => {
+    const dataDir = await makeTempDir("margo-eval-ai-");
+    const units = [
+      {
+        title: "Tuple visibility and snapshots", concepts: ["Snapshot", "Row version"],
+        objectives: ["Predict which row version a reader sees after a concurrent commit."],
+        prerequisites: [], misconception: "An update immediately replaces the value for every reader.",
+        mastery: "Trace two SELECT statements across a commit and explain both results.",
+      },
+      {
+        title: "Reclaiming obsolete tuples", concepts: ["Dead tuple", "Vacuum"],
+        objectives: ["Determine which obsolete tuples are safe to reclaim."],
+        prerequisites: ["Identify row versions visible to a snapshot."],
+        misconception: "An updated tuple can always be removed at once.",
+        mastery: "Identify the snapshot delaying vacuum and the event that releases it.",
+      },
+    ];
+    const examples = [
+      {
+        caseStudy: "A writer changes an invoice from 10 to 12 during a READ COMMITTED scan.",
+        headings: ["Statement snapshots", "A price changes", "Another sale"],
+        bodies: [
+          "A snapshot fixes what a statement can see when it begins. Each row version identifies the transaction that produced it.\n\nA concurrent update can leave two versions on disk. A normal read uses the snapshot to identify which one was committed in time.",
+          "The invoice had a committed price of 10. While the scan runs, a writer commits a price of 12.\n\nThe scan still returns 10. Choosing 12 would make one statement mix two points in time. A second READ COMMITTED query after the commit sees 12.",
+          "A stock count starts at 30. A sale commits a count of 28 between two READ COMMITTED queries. What are the results?\n\nThe first reads 30 and the second reads 28. Each statement takes its own snapshot, and only the second includes the sale.",
+        ],
+        terms: ["snapshot", "invoice", "stock count"],
+        definitions: ["Visibility information used by a read.", "A record of the amount owed.", "The number of items in inventory."],
+      },
+      {
+        caseStudy: "A reporting transaction keeps an old version visible to its snapshot.",
+        headings: ["Storage after updates", "A report pins a version", "Two open reports"],
+        bodies: [
+          "An update leaves an older tuple behind. Vacuum can reclaim its space only once the version can no longer be visible to any active snapshot.\n\nThis delay preserves consistent reads. A dead tuple can eventually provide room for future inserts.",
+          "A report keeps a snapshot while a later transaction updates a customer address and commits. The report can still need the old address.\n\nRemoving that version immediately would break the report. Once the report ends, a later vacuum may reclaim the space if no other visibility horizon holds it back.",
+          "Two reports keep snapshots that predate a deletion. One finishes. Can vacuum remove the deleted version yet?\n\nNo. The second report can still read it. Even if the first finished hours ago, that second snapshot can hold back cleanup.",
+        ],
+        terms: ["vacuum", "report", "deletion"],
+        definitions: ["A process that makes obsolete tuple space reusable.", "A query that summarizes stored records.", "Removing a row from future query results."],
+      },
+    ];
+    const writes: number[][] = [[], []];
+    let reviews = 0;
+    const provider: Provider = {
+      id: "claude", label: "Mock", probe: async () => ({ status: "ready", detail: null, version: null }),
+      async *run({ messages }) {
+        const [task, request] = messages[0].content.split("\n");
+        if (task === "COURSE_OUTLINE_TASK") {
+          yield { type: "text", delta: JSON.stringify({ name: "PostgreSQL versioning", depth: "beginner", units }) };
           return;
         }
-
-        const isUnit2 = prompt.includes("Dead Tuples, Autovacuum");
-        const unitJson = isUnit2
-          ? {
-              sections: [
-                {
-                  heading: "Why Dead Tuples Accumulate",
-                  body: "Because PostgreSQL implements Multi-Version Concurrency Control by writing a new tuple version on every UPDATE rather than overwriting bytes in place, old row versions remain on heap pages until no active snapshot can possibly see them. Once every transaction older than a tuple's xmax has finished, that old version becomes a dead tuple. Without cleanup, sequential scans and index lookups must traverse bloated pages filled with obsolete versions, inflating disk I/O and evicting hot data from shared buffers. Autovacuum workers run in the background to scan visibility maps, reclaim dead space into the free space map, and update planner statistics so query plans stay accurate under write-heavy workloads.",
-                },
-                {
-                  heading: "Freezing and Transaction ID Wraparound",
-                  body: "PostgreSQL assigns every write transaction a 32-bit transaction identifier (XID), which wraps around after roughly two billion transactions. If an old committed row is never marked as frozen, wraparound would make its xmin appear to be in the future, causing the row to vanish from queries. Vacuum prevents this catastrophic data loss by freezing tuples older than vacuum_freeze_min_age and advancing the table's relfrozenxid horizon. Monitoring age(relfrozenxid) and tuning autovacuum_vacuum_cost_limit on high-churn tables prevents emergency anti-wraparound vacuums from saturating disk bandwidth during peak traffic.",
-                },
-              ],
-              takeaways: [
-                "UPDATE creates a new tuple version; old versions become dead tuples once no open snapshot needs them.",
-                "Autovacuum reclaims dead tuple space into the free space map and updates planner statistics.",
-                "Freezing advances relfrozenxid to prevent 32-bit transaction ID wraparound.",
-              ],
-              glances: [
-                { term: "Dead tuples", kind: "core", meaning: "Obsolete row versions left by UPDATE or DELETE that are no longer visible to any active transaction snapshot." },
-                { term: "Autovacuum worker", kind: "core", meaning: "Background PostgreSQL process that reclaims dead tuple space and freezes old transaction IDs." },
-                { term: "Transaction ID wraparound", kind: "core", meaning: "The 32-bit XID overflow hazard where unfrozen past rows would appear to lie in the future." },
-              ],
-              quiz: [
-                { kind: "recall", question: "Where does VACUUM record reclaimed heap space for future inserts?", answer: "VACUUM marks dead tuple space reusable in the table's Free Space Map (FSM).", quote: "reclaim dead space into the free space map" },
-                { kind: "why", question: "Why must VACUUM freeze old tuples before 2 billion transactions elapse?", answer: "Because 32-bit transaction IDs wrap around, and unfrozen rows would appear to be in the future and disappear from snapshots.", quote: "wraparound would make its xmin appear to be in the future" },
-                { kind: "recall", question: "Which system column tracks how close a table is to anti-wraparound freezing?", answer: "age(relfrozenxid) measures the age of the oldest unfrozen transaction ID in a table.", quote: "Monitoring age(relfrozenxid)" },
-              ],
-            }
-          : {
-              sections: [
-                {
-                  heading: "Tuple Headers and Snapshot Rules",
-                  body: "PostgreSQL avoids read-write locks by keeping multiple physical versions of a row inside heap pages. Every tuple header stores two critical metadata fields: xmin, the transaction ID that inserted the version, and xmax, the transaction ID that deleted or superseded it via an UPDATE. When a query begins under READ COMMITTED or a transaction begins under REPEATABLE READ, PostgreSQL captures a lightweight snapshot listing the lowest active XID, the next unassigned XID, and the array of currently in-progress transaction IDs. For each tuple encountered on a page, visibility rules compare xmin and xmax against the snapshot and the commit log (CLOG) so readers always see a consistent point-in-time view without waiting on writers.",
-                },
-                {
-                  heading: "Trade-Offs Between Readers, Writers, and Write Amplification",
-                  body: "Non-blocking reads come at a real storage and indexing cost. Updating even a single non-indexed column writes a brand new tuple version, and unless Heap-Only Tuples (HOT) apply because no indexed column changed and free space exists on the same 8 KB page, every secondary index on the table must receive a new pointer to the updated tuple. This write amplification explains why fillfactor tuning and keeping secondary indexes lean matter so much on OLTP tables. Understanding snapshot visibility also clarifies why long-running idle-in-transaction sessions pin the global xmin horizon and block vacuum from reclaiming dead tuples across the entire database.",
-                },
-              ],
-              takeaways: [
-                "Each tuple header stores xmin and xmax so readers evaluate visibility against their snapshot without locking writers.",
-                "Heap-Only Tuples (HOT) avoid secondary index updates when no indexed column changes and page space is available.",
-                "Long-running idle-in-transaction sessions hold back the global xmin horizon and stall cleanup.",
-              ],
-              glances: [
-                { term: "xmin and xmax", kind: "core", meaning: "Tuple header fields recording the transaction IDs that created and expired a specific row version." },
-                { term: "Snapshot isolation", kind: "core", meaning: "Concurrency guarantee where each query or transaction reads a consistent point-in-time set of committed tuples." },
-                { term: "Heap-Only Tuples", kind: "background", meaning: "Optimization that chains an updated tuple on the same heap page without adding new secondary index entries." },
-              ],
-              quiz: [
-                { kind: "recall", question: "Which two tuple header fields determine row version visibility?", answer: "xmin (creating transaction ID) and xmax (deleting or updating transaction ID).", quote: "Every tuple header stores two critical metadata fields: xmin, the transaction ID that inserted the version, and xmax" },
-                { kind: "why", question: "Why do long-running idle-in-transaction sessions degrade database health?", answer: "They pin the global xmin horizon, preventing vacuum from reclaiming dead tuples created after the session started.", quote: "long-running idle-in-transaction sessions pin the global xmin horizon" },
-                { kind: "recall", question: "When can PostgreSQL use a Heap-Only Tuple (HOT) update?", answer: "When no indexed column changes and the same 8 KB heap page has free space for the new tuple.", quote: "no indexed column changed and free space exists on the same 8 KB page" },
-              ],
-            };
-        yield { type: "text", delta: JSON.stringify(unitJson) };
+        const { lessonIndex, sectionIndex, feedback } = JSON.parse(request);
+        const lesson = examples[lessonIndex];
+        if (task === "LESSON_PLAN_TASK") {
+          yield { type: "text", delta: JSON.stringify({
+            caseStudy: lesson.caseStudy,
+            sections: lesson.headings.map((heading, i) => ({
+              heading, purpose: ["Explain the mechanism", "Solve the case and diagnose a mistake", "Try a new case"][i],
+              role: ["explain", "worked", "transfer"][i],
+            })),
+          }) };
+        } else if (task === "LESSON_SECTION_TASK") {
+          writes[lessonIndex].push(sectionIndex);
+          const incorrect = lessonIndex === 0 && sectionIndex === 1 && !feedback;
+          yield { type: "text", delta: JSON.stringify({
+            body: incorrect
+              ? "An invoice changes from 10 to 12 during the scan.\n\nThe reader sees 12 because the update has just committed."
+              : lesson.bodies[sectionIndex],
+            glances: [{ term: lesson.terms[sectionIndex], meaning: lesson.definitions[sectionIndex], kind: "core" }],
+          }) };
+        } else if (task === "LESSON_REVIEW_TASK") {
+          reviews++;
+          const repairs = request.includes("The reader sees 12")
+            ? [{ index: 1, feedback: "Explain why the original statement snapshot still sees the invoice price of 10." }]
+            : [];
+          yield { type: "text", delta: JSON.stringify({ repairs }) };
+        } else {
+          throw new Error("Unexpected teaching task " + task);
+        }
       },
     };
-
-    const draft = await draftCourseOutline(
-      {
-        goal: "PostgreSQL MVCC and vacuum internals",
-        depth: "beginner",
-        horizon: "sprint",
-        sittingMinutes: 15,
-      },
-      { dataDir, booksDir: null, notesDir: null, synthesizeProvider: mockProvider, now: new Date("2026-04-01T10:00:00Z") },
-    );
-
-    const { course } = await createAndCompileCourse(draft, {
-      dataDir,
-      booksDir: null,
-      notesDir: null,
-      synthesizeProvider: mockProvider,
-      now: new Date("2026-04-01T10:05:00Z"),
-    });
-
+    const options = { dataDir, booksDir: null, notesDir: null, synthesizeProvider: provider };
+    const draft = await draftCourseOutline({
+      goal: "PostgreSQL MVCC and vacuum internals", depth: "beginner", horizon: "sprint", sittingMinutes: 15,
+    }, options);
+    const { course } = await createAndCompileCourse(draft, options);
+    expect(course.units[0].lessonKind).toBe("generated");
     expect(course.units[1].unitResourceId).toBeUndefined();
-    for (let i = 1; i < course.units.length; i++) {
-      await openLesson(course.id, i, { dataDir, booksDir: null, notesDir: null, synthesizeProvider: mockProvider });
-    }
+    expect(writes[0].sort()).toEqual([0, 1, 1, 2]);
+    expect(writes[1]).toEqual([]);
+    expect(reviews).toBe(2);
+
+    await openLesson(course.id, 1, options);
     const [complete] = (await readCourses(dataDir)).courses;
     const artifacts = await loadUnitArtifacts(complete, dataDir);
-    const report = evaluateCompiledCourse(complete, artifacts, { requireSources: false });
-    expect(report.failedGates, JSON.stringify(report.failedGates, null, 2)).toEqual([]);
-    expect(report.passedAllGates).toBe(true);
+    expect(artifacts[0].bodyMarkdown).not.toContain("The reader sees 12");
+    expect(artifacts[0].bodyMarkdown).toContain("The scan still returns 10");
+    expect(artifacts[1].bodyMarkdown).toContain("The second report can still read it");
+    expect(writes[1].sort()).toEqual([0, 1, 2]);
+    expect(reviews).toBe(3);
+    const report = evaluateCompiledCourse(complete, artifacts);
+    expect(report.failedGates).toEqual([]);
     expect(report.score).toBe(100);
   });
 });

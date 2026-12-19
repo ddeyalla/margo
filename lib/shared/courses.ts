@@ -1,4 +1,5 @@
 import { firstObject } from "./json";
+import { WORDS_PER_MINUTE } from "./reading-time";
 import type { BookId, ProviderId } from "./types";
 
 /** A book a Course reads. `bookId` is set when the library has it; otherwise it is still to find. */
@@ -45,11 +46,19 @@ export interface CourseUnitSource {
 export interface CourseUnit {
   title: string;
   concepts: string[];
+  /** Teaching plan for a generated lesson. Older plans and source readings may omit it. */
+  objectives?: string[];
+  prerequisites?: string[];
+  misconception?: string;
+  /** What a successful application looks like, independent of any learner's actual results. */
+  mastery?: string;
   /** Rough weeks the unit takes at the Course's weekly time, or null when the tutor gave none. */
   weeks: number | null;
   readings: CourseReading[];
   /** Compiled Unit .md resource id, when compiled by the Pareto Course compiler. */
   unitResourceId?: BookId;
+  /** A source reading contains selected excerpts. A generated lesson has passed tutor review. */
+  lessonKind?: "reading" | "generated";
   /** Top-of-unit 1-line Prediction Prompt question (max 1 per Unit). */
   predictionPrompt?: string;
   /** Short hint telling the Learner which section answers the Prediction Prompt. */
@@ -405,18 +414,16 @@ export interface UnitBudget {
   maxWordsPerUnit: number;
 }
 
-const READING_WPM = 230;
-
 /**
- * Deterministic word-count and unit-count budget derived from Duration (`horizon`) and `sittingMinutes`.
+ * Sampling and pacing budget for source excerpts. Generated lessons follow their learning objectives.
  * Uses 230 wpm reading speed plus 3-5 minutes reserved for the end-of-unit check.
  */
 export const unitBudget = (horizon: CourseHorizon, sittingMinutes: SittingMinutes): UnitBudget => {
   const unitCount = horizon === "sprint" ? 3 : horizon === "focused" ? 5 : 8;
   const checkMinutes = sittingMinutes === 15 ? 3 : sittingMinutes === 30 ? 5 : 7;
   const readingMinutes = Math.max(8, sittingMinutes - checkMinutes);
-  const targetWordsPerUnit = Math.round(readingMinutes * READING_WPM * 0.85);
-  const maxWordsPerUnit = Math.round(readingMinutes * READING_WPM);
+  const targetWordsPerUnit = Math.round(readingMinutes * WORDS_PER_MINUTE * 0.85);
+  const maxWordsPerUnit = Math.round(readingMinutes * WORDS_PER_MINUTE);
   return { unitCount, readingMinutes, checkMinutes, targetWordsPerUnit, maxWordsPerUnit };
 };
 

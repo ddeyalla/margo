@@ -1,14 +1,14 @@
-import type { Course, SittingMinutes } from "./courses";
-import { unitBudget } from "./courses";
-import type { ResourceCitation } from "./markdown-resource";
+import type { Course } from "./courses";
+import { splitMarkdownBlocks, type ResourceCitation } from "./markdown-resource";
+import { answerCitations } from "./quotes";
 import type { ChapterQuiz } from "./quiz";
 
 export type EvalGateId =
   | "unique_unit_ids"
   | "clean_course_title"
   | "no_boilerplate_slop"
-  | "substantive_word_floor"
-  | "within_word_budget"
+  | "lesson_structure"
+  | "distinct_sections"
   | "unit_distinctness"
   | "real_source_grounding"
   | "clean_lesson_copy"
@@ -68,13 +68,20 @@ const stripFrontmatterAndCallout = (md: string): string =>
     .replace(/^>\s*\[!info\][\s\S]*?(?:\n\n|$)/i, "")
     .trim();
 
-const bodyWordCount = (md: string): number => {
-  const clean = stripFrontmatterAndCallout(md)
-    .replace(/^#+\s+.*$/gm, " ")
-    .replace(/^>\s*Learner depth:.*$/gim, " ")
-    .replace(/\[([^\]]+)\]\([^)]+\)/g, "$1")
-    .trim();
-  return clean ? clean.split(/\s+/).length : 0;
+/** Use the reader's block boundaries so headings in fenced examples never count as teaching sections. */
+const inspectLesson = (md: string) => {
+  const { blocks } = splitMarkdownBlocks(stripFrontmatterAndCallout(md));
+  const sections: string[][] = [];
+  for (const block of blocks) {
+    if (block.kind === "heading") {
+      if (block.headingLevel === 2 && block.text) sections.push([]);
+      continue;
+    }
+    if (block.kind === "hr" || !block.text.trim()) continue;
+    sections.at(-1)?.push(block.text);
+  }
+  const bodies = sections.map((section) => section.join(" ").replace(/\s+/g, " ").toLowerCase());
+  return { sections, distinct: new Set(bodies).size === bodies.length };
 };
 
 const tokenSet = (text: string): Set<string> =>
@@ -93,15 +100,9 @@ const jaccard = (a: ReadonlySet<string>, b: ReadonlySet<string>): number => {
   return inter / (a.size + b.size - inter);
 };
 
-const minWordsForSitting = (sitting: SittingMinutes | undefined): number => {
-  if (sitting === 15) return 160;
-  if (sitting === 45) return 380;
-  return 260;
-};
-
 /**
- * Deterministic Course quality evaluator (benchmark + hard gates).
- * Evaluates a compiled Course and its Unit artifacts across 10 hard gates and 5 scored dimensions (0-100).
+ * Structural benchmark for published artifacts. The separate teaching review judges the
+ * reasoning, accuracy and usefulness of the examples. This score cannot measure learning.
  */
 export const evaluateCompiledCourse = (
   course: Course,
@@ -109,19 +110,21 @@ export const evaluateCompiledCourse = (
   options: { requireSources?: boolean } = {},
 ): CourseEvalReport => {
   const gates: EvalGateResult[] = [];
-  const sitting = course.sittingMinutes ?? 30;
-  const horizon = course.horizon ?? "focused";
-  const budget = unitBudget(horizon, sitting);
-  const wordFloor = minWordsForSitting(sitting);
+  const lessons = units.map((unit) => ({
+    ...inspectLesson(unit.bodyMarkdown),
+    unit,
+    outline: course.units[unit.unitIndex],
+  }));
 
   // 1. Unique unit IDs
   const ids = units.map((u) => u.resourceId).filter((id): id is string => Boolean(id));
   const uniqueIds = new Set(ids);
   gates.push({
     id: "unique_unit_ids",
-    passed: ids.length === units.length && uniqueIds.size === units.length,
-    detail:
-      ids.length === units.length && uniqueIds.size === units.length
+    passed: units.length > 0 && uniqueIds.size === units.length,
+    detail: units.length === 0
+      ? "No lessons were supplied for evaluation."
+      : uniqueIds.size === units.length
         ? `All ${units.length} units have unique resource IDs.`
         : `Expected ${units.length} unique unitResourceIds, found ${uniqueIds.size} unique out of ${ids.length}.`,
   });
@@ -156,32 +159,28 @@ export const evaluateCompiledCourse = (
     detail: slopHits.length === 0 ? "No boilerplate filler or copyright-page headings found." : slopHits.join("; "),
   });
 
-  // 4. Substantive word floor per Unit
-  const wordCounts = units.map((u) => bodyWordCount(u.bodyMarkdown));
-  const shortUnits = wordCounts
-    .map((wc, idx) => ({ idx, wc }))
-    .filter((item) => item.wc < wordFloor);
+  // 4. Generated lessons need room for explanation, worked example and transfer.
+  // A standalone reading may have a single section. Older lessons have no explicit kind.
+  const incomplete = lessons.filter(({ sections, outline, unit }) => {
+    const reading = outline?.lessonKind === "reading" || (!outline?.lessonKind && unit.citations.length > 0);
+    return sections.length < (reading ? 1 : 3) || sections.some((section) => section.length < (reading ? 1 : 2));
+  });
   gates.push({
-    id: "substantive_word_floor",
-    passed: shortUnits.length === 0,
-    detail:
-      shortUnits.length === 0
-        ? `All units meet the >= ${wordFloor}-word floor (counts: ${wordCounts.join(", ")}).`
-        : `Units below ${wordFloor}-word floor: ${shortUnits.map((s) => `Unit ${s.idx + 1} (${s.wc}w)`).join(", ")}.`,
+    id: "lesson_structure",
+    passed: incomplete.length === 0,
+    detail: incomplete.length
+      ? `Missing or incomplete lesson sections in units ${incomplete.map(({ unit }) => unit.unitIndex + 1).join(", ")}.`
+      : "All lessons have populated sections for their format.",
   });
 
-  // 5. Respects upper word budget (<= 1.35x maxWordsPerUnit)
-  const maxAllowed = Math.round(budget.maxWordsPerUnit * 1.35);
-  const longUnits = wordCounts
-    .map((wc, idx) => ({ idx, wc }))
-    .filter((item) => item.wc > maxAllowed);
+  // 5. Repeating an explanation under another heading cannot fill a missing section.
+  const repeated = lessons.filter(({ distinct }) => !distinct);
   gates.push({
-    id: "within_word_budget",
-    passed: longUnits.length === 0,
-    detail:
-      longUnits.length === 0
-        ? `All units stay within the ${maxAllowed}-word sitting cap.`
-        : `Units exceed ${maxAllowed}-word cap: ${longUnits.map((s) => `Unit ${s.idx + 1} (${s.wc}w)`).join(", ")}.`,
+    id: "distinct_sections",
+    passed: repeated.length === 0,
+    detail: repeated.length
+      ? `Repeated section text in units ${repeated.map(({ unit }) => unit.unitIndex + 1).join(", ")}.`
+      : "Each section has distinct text.",
   });
 
   // 6. Unit distinctness (no duplicated excerpts across units)
@@ -207,19 +206,21 @@ export const evaluateCompiledCourse = (
   });
 
   // 7. Real source grounding (when sources exist or are required)
-  const needsGrounding = options.requireSources ?? hasSources;
-  const ungrounded = units.filter((u) => {
-    const hasInlineCite = /\(#cite-\d+\)/.test(u.bodyMarkdown);
-    const hasValidMetaCite = u.citations.some((c) => c.quote.trim().length >= 25 && !/copyright/i.test(c.quote));
-    return !(hasInlineCite && hasValidMetaCite);
+  const ungrounded = lessons.filter(({ unit, outline }) => {
+    // Include out-of-range numbers here so a typo cannot disappear during resolution.
+    const links = answerCitations(unit.bodyMarkdown, Infinity);
+    if (!links.length) return options.requireSources ?? Boolean(outline?.sources?.length || unit.citations.length);
+    return links.some(({ number, claims }) => !claims.length || !unit.citations.some((c) =>
+      c.number === number && c.quote.trim().length >= 25 && !/copyright/i.test(c.quote),
+    ));
   });
   gates.push({
     id: "real_source_grounding",
-    passed: !needsGrounding || ungrounded.length === 0,
+    passed: ungrounded.length === 0,
     detail:
-      !needsGrounding || ungrounded.length === 0
-        ? "All units contain inline #cite-n links backed by substantive source quotes."
-        : `Units missing verified #cite-n citations: ${ungrounded.map((u) => `Unit ${u.unitIndex + 1}`).join(", ")}.`,
+      ungrounded.length === 0
+        ? "All required citations are present and inline links resolve to source quotes."
+        : `Units with missing or unmatched citations: ${ungrounded.map(({ unit }) => unit.unitIndex + 1).join(", ")}.`,
   });
 
   // Never treat setup help or leaked instructions as a lesson.
@@ -273,13 +274,13 @@ export const evaluateCompiledCourse = (
   const gatePass = (id: EvalGateId) => (gates.find((g) => g.id === id)?.passed ? 1 : 0);
 
   const dimensions = {
-    substance: Math.round(((gatePass("no_boilerplate_slop") + gatePass("substantive_word_floor")) / 2) * 20),
+    substance: Math.round(((gatePass("no_boilerplate_slop") + gatePass("lesson_structure")) / 2) * 20),
     grounding: Math.round(((gatePass("real_source_grounding") + gatePass("clean_course_title")) / 2) * 20),
     progression: Math.round(((gatePass("unique_unit_ids") + gatePass("unit_distinctness")) / 2) * 20),
     activeLearning: Math.round(
       ((gatePass("clean_lesson_copy") + gatePass("useful_glances") + gatePass("grounded_unit_quiz")) / 3) * 20,
     ),
-    fit: Math.round(((gatePass("within_word_budget") + gatePass("substantive_word_floor")) / 2) * 20),
+    fit: Math.round(((gatePass("distinct_sections") + gatePass("lesson_structure")) / 2) * 20),
   };
 
   const score =

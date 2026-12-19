@@ -1,7 +1,7 @@
 import { draftCourseOutline } from "@/lib/server/course-compiler";
+import { isBookId } from "@/lib/server/library-index";
 import { readObject } from "@/lib/server/with-book";
 import type { CourseDepth, CourseHorizon, SittingMinutes } from "@/lib/shared/courses";
-import type { BookId } from "@/lib/shared/types";
 
 const DEPTHS = new Set<CourseDepth>(["beginner", "intermediate", "advanced"]);
 const HORIZONS = new Set<CourseHorizon>(["sprint", "focused", "deep"]);
@@ -22,20 +22,20 @@ export async function POST(request: Request) {
   const sittingMinutes: SittingMinutes = SITTINGS.has(body?.sittingMinutes as SittingMinutes)
     ? (body?.sittingMinutes as SittingMinutes)
     : 30;
-  const urls = Array.isArray(body?.urls)
-    ? body.urls.filter((u): u is string => typeof u === "string" && u.trim().length > 0).slice(0, 8)
-    : [];
-  const bookIds = Array.isArray(body?.bookIds)
-    ? body.bookIds.filter((id): id is BookId => typeof id === "string" && id.trim().length > 0).slice(0, 12)
-    : [];
+  const urls = body?.urls ?? [];
+  const bookIds = body?.bookIds ?? [];
+  if (!Array.isArray(urls) || !urls.every((u) => typeof u === "string" && u.trim()) ||
+      !Array.isArray(bookIds) || !bookIds.every(isBookId)) {
+    return Response.json({ error: "Choose valid source links and library books." }, { status: 400 });
+  }
 
   try {
-    const draft = await draftCourseOutline({ goal, depth, horizon, sittingMinutes, urls, bookIds });
+    const draft = await draftCourseOutline({ goal, depth, horizon, sittingMinutes, urls, bookIds }, { signal: request.signal });
     return Response.json({ draft });
   } catch (error) {
     return Response.json(
       { error: error instanceof Error ? error.message : "Could not draft the course outline." },
-      { status: 500 },
+      { status: error instanceof RangeError ? 400 : 500 },
     );
   }
 }

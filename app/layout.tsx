@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
 import { Literata } from "next/font/google";
 import { themeScript } from "@/components/ui/theme";
+import { LessonBuildProvider } from "@/components/courses/LessonBuild";
 import "./globals.css";
 
 const literata = Literata({
@@ -22,7 +23,7 @@ export default function RootLayout({ children }: Readonly<{ children: React.Reac
       <head>
         <script dangerouslySetInnerHTML={{ __html: themeScript }} />
       </head>
-      <body>{children}</body>
+      <body><LessonBuildProvider>{children}</LessonBuildProvider></body>
     </html>
   );
 }
