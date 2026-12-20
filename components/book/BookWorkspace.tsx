@@ -1,6 +1,8 @@
 "use client";
 
 import { useCallback, useEffect, useEffectEvent, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties } from "react";
+import { Explore } from "@/components/explore/Explore";
+import { BookModal } from "@/components/ui/dialog";
 import clsx from "clsx";
 import { Resizable, ResizableHandle, ResizablePanel } from "@ui-sdk/react/resizable";
 import { OpenAsBoard } from "@/components/board/diagramBoards";
@@ -190,8 +192,9 @@ export function BookWorkspace({
   const noticeExit = useNoticeExit(notice, bare || reviewing);
   /* Read-along, null while its controls are closed. Its voice and speed are settings, remembered for every book. */
   const [readAloud, setReadAloud] = useState<{ playing: boolean } | null>(null);
+  const [exploring, setExploring] = useState<SelectionContext | null>(null);
   /* The same book open in another window: show its changes when this one comes back, unless this one is mid-answer, mid-note, in a review, a quiz or a focus recap, reading aloud, mid-dictation, holding words typed but not sent, or has a whiteboard open (its saves and checks change the revision too). */
-  useRefreshOnReturn(readRevision, flushPosition, () => tutor.sending || cards.jobs.length > 0 || noteDraft !== null || dictationBusy() || hasUnsentText() || boards.open !== null || study.shown || reviewing || quizChapter !== null || focus.session.phase === "done" || readAloud !== null);
+  useRefreshOnReturn(readRevision, flushPosition, () => tutor.sending || cards.jobs.length > 0 || noteDraft !== null || dictationBusy() || hasUnsentText() || boards.open !== null || exploring !== null || study.shown || reviewing || quizChapter !== null || focus.session.phase === "done" || readAloud !== null);
   /* The hover glance (a spike): the word Option is held over, until it is let go. */
   const [glance, setGlance] = useState<GlanceAsk | null>(null);
   const [glanceMode, setGlanceMode] = useState(false);
@@ -781,6 +784,10 @@ export function BookWorkspace({
         disabledReason={unavailable}
         tutorBusy={tutor.sending}
         onAsk={(question, selection) => startThread(question ? "ask" : "explain", selection, question)}
+        onExplore={selection => {
+          setReadAloud(prev => prev && { playing: false });
+          setExploring(selection);
+        }}
         onDeeper={goDeeper}
         onPark={(text, selection) => void park(selection, text)}
         onHighlight={highlight}
@@ -788,6 +795,11 @@ export function BookWorkspace({
         onCard={makeCards}
         onDismiss={() => readerRef.current?.clearSelection()}
       />
+      {exploring && (
+        <BookModal label="Explore passage" heading="Explore passage" closeLabel="Return to reading" onClose={() => setExploring(null)}>
+          <Explore passage={exploring.text} scope={book.id + "." + JSON.stringify(exploring.anchor)} />
+        </BookModal>
+      )}
       {menu ? (
         <HighlightMenu
           key={menu.id}

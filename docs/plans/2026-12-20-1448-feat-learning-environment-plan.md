@@ -2,7 +2,7 @@
 title: Margo as a learning environment
 date: 2026-12-20
 type: feat
-status: proposed
+status: first release implemented
 artifact_contract: ce-unified-plan/v1
 product_contract_source: ce-brainstorm
 ---
@@ -49,3 +49,28 @@ The [companion flow](learning-companion.md) made starting a lesson simple. The [
 Start with the same subject in all three experiences. Observe time to first meaningful action, whether the learner can interrupt and resume without help, and which explanation resolves confusion. After a delay, ask the learner to predict and explain the effect of changing an unseen input without assistance. Compare with quiet reading on matched concepts. Record assisted and independent attempts separately. A successful interface test establishes usability only.
 
 The first release targets the shared experience above. General simulations, automatic cross-app memory, live duplex speech and the other research investigations need independent validation before rollout. Keep existing books, courses and progress usable throughout. If the experiment fails, remove the new entry points without migrating anyone's library.
+
+## Delivery chunks
+
+1. **Model the experiment.** Encode literal text locally, inspect real IDs and compare next-token counts from a visible corpus. Check Unicode and unseen inputs.
+2. **Build the environment.** Give Home a direct entry. Add playback, a shared reading view, local resume and reset. Keep course creation intact.
+3. **Connect the teacher.** Use the selected provider, validate bounded step diagrams, ground follow-ups in a frozen frame, support interruption, retry and editable questions.
+4. **Connect the book.** Reuse the selection toolbar and one reader modal. Save passage work separately and verify dismissal restores the page.
+5. **Verify and publish.** Test calculations, validation, context and recovery. Exercise the real UI at desktop and narrow widths. Run repository checks and publish the branch.
+
+### Later experiments in dependency order
+
+6. Synchronize narration with a frame clock, then add voice interruption and pointing. Check pause and replay with voice disabled too.
+7. Add nested prerequisites with a return path. Check that a two-level tangent returns to the initial question.
+8. Evaluate peer and debate sessions on new problems. Separately compare matched clips when rights-cleared material is available.
+9. Test editable long-term beliefs against independent attempts. Only then evaluate opt-in transfer to a work session.
+10. Expand the instrument library one domain at a time after checking the underlying model against known results.
+
+## First release verification
+
+Open Home and choose **Explore how language models work or bring your own topic**. In the reader, select text and choose **More → Explore**. Use **Explore another topic with AI** to request a generated walkthrough. Clear that walkthrough before starting another topic. The local experiment and the walkthrough have separate histories.
+
+- The local instrument uses cl100k_base and a six-sentence bigram corpus. Compare “The sky is” to “The sea is”, then change the last token to “looks”. This exposes what information the predictor discards.
+- A generated walkthrough is a sequence of labeled diagrams with a deeper reading layer. It cannot execute arbitrary code. A passage supplies up to its first 2,000 characters. Only an explicit AI request sends material to the configured tutor.
+- Browser storage keeps one local example and one walkthrough per context, including a draft and up to 30 exchanges. A question includes its frame and the last six exchanges. Clearing affects the active exploration. This state is separate from the learner ledger and library exports.
+- Chrome checks used an isolated Markdown resource, a desktop window and a 360-pixel viewport. They covered playback, rendered bar widths, switching to reading, resuming a draft, generated diagrams, provider failure, cancellation, retry and reopening a passage. Tutor replies and the missing voice response were simulated. Real tutor quality, installed voice output and delayed learning remain unmeasured.

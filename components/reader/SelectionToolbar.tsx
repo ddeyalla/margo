@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffectEvent, useImperativeHandle, useLayoutEffect, useRef, useState, type ReactNode, type Ref } from "react";
-import { ArrowUp, BookOpenText, ChevronLeft, CircleParking, Ellipsis, Highlighter, Layers, MessageCircleQuestion, NotebookPen } from "lucide-react";
+import { ArrowUp, Compass, BookOpenText, ChevronLeft, CircleParking, Ellipsis, Highlighter, Layers, MessageCircleQuestion, NotebookPen } from "lucide-react";
 import { Toolbar, ToolbarButton, ToolbarInput, ToolbarSeparator } from "@ui-sdk/react/toolbar";
 import { DictationNote, MicButton } from "@/components/chat/MicButton";
 import { useDictation } from "@/components/chat/useDictation";
@@ -28,6 +28,7 @@ interface SelectionToolbarProps {
   /** The reader's question about the passage, or null when they sent the field empty: explain it. */
   onAsk(question: string | null, selection: SelectionContext): void;
   /** Opens the reader's turn on the passage, over the book. */
+  onExplore(selection: SelectionContext): void;
   onDeeper(selection: SelectionContext): void;
   /** Saves the reader's question on the passage without asking the tutor. */
   onPark(text: string, selection: SelectionContext): void;
@@ -72,6 +73,7 @@ export function SelectionToolbar({
   disabledReason,
   tutorBusy,
   onAsk,
+  onExplore,
   onDeeper,
   onPark,
   onHighlight,
@@ -277,6 +279,7 @@ export function SelectionToolbar({
             <ToolbarButton ref={backRef} aria-label="Back" title="Back" onClick={() => setMore(false)} className={`${itemClass} w-7 justify-center px-0`}>
               <ChevronLeft />
             </ToolbarButton>
+            <Action icon={<Compass />} label="Explore" disabled={false} title="Explore this passage" onPress={() => keep(onExplore)} />
             <Action icon={<Layers />} label="Go deeper" title={tutorTitle ?? "Answer first, then see how you did"} disabled={tutorOff} onPress={() => keep(onDeeper)} />
             <Action icon={<CircleParking />} label="Park" title="Park a question for later. It isn't sent to the tutor." disabled={false} onPress={() => open("park")} />
             <Action icon={<BookOpenText />} label="Make cards" title={disabledReason ?? "Make flashcards from this passage"} disabled={disabled} onPress={() => keep(onCard)} />
@@ -295,7 +298,7 @@ export function SelectionToolbar({
               <Highlighter />
             </ToolbarButton>
             <ToolbarButton
-              aria-label="More: go deeper, park a question, make cards"
+              aria-label="More: explore, go deeper, park a question, make cards"
               aria-expanded={false}
               title="More"
               onClick={() => {
