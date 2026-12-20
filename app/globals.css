@@ -692,3 +692,29 @@ div.board-canvas .excalidraw.theme--dark {
   flex-wrap: wrap;
   justify-content: center;
 }
+
+/* Animated steps in the learning workspace. */
+.explore-token {
+  padding: .5rem .65rem;
+  text-align: center;
+  font-family: var(--font-mono);
+  border-radius: .5rem;
+  overflow-wrap: anywhere;
+}
+.explore-bar {
+  display: block;
+  height: .65rem;
+  background: #69afa1;
+  transform-origin: left;
+  border-radius: inherit;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .explore-token { animation: explore-arrive .38s ease-out backwards; }
+  .explore-bar { animation: explore-grow .5s ease-out backwards; }
+}
+@keyframes explore-arrive {
+  from { opacity: 0; transform: translateY(-.6rem); }
+}
+@keyframes explore-grow {
+  from { transform: scaleX(0); }
+}

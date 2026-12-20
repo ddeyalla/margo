@@ -34,6 +34,11 @@ export function StartLearningBox({ initialGoal = "" }: { initialGoal?: string })
           {busy ? <Spinner /> : <ArrowRight className="size-5" />}
         </button>
       </div>
+      <div className="mt-4 text-center text-body">
+        <Link href="/explore" prefetch={false} className="text-fog hover:text-paper hover:underline">
+          Explore how language models work or bring your own topic →
+        </Link>
+      </div>
       {build && (
         <div className="mt-3 flex items-center gap-3 rounded-xl bg-panel px-4 py-3 text-body shadow-chip">
           <Link href="/learn" className="min-w-0 flex-1">
