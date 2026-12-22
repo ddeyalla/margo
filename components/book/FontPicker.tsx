@@ -55,7 +55,11 @@ export function FontPicker({
 
   /* Brings the chosen font into view once the full list has arrived. */
   useEffect(() => {
-    if (installed) listRef.current?.querySelector('[aria-selected="true"]')?.scrollIntoView({ block: "center" });
+    const list = listRef.current;
+    const selected = list?.querySelector<HTMLElement>('[aria-selected="true"]');
+    if (installed && list && selected) {
+      list.scrollTop += selected.getBoundingClientRect().top - list.getBoundingClientRect().top - list.clientHeight / 2;
+    }
   }, [installed]);
 
   const moveTo = (index: number) => {
@@ -121,7 +125,7 @@ export function FontPicker({
           className="min-w-0 flex-1 bg-transparent text-body text-paper outline-none placeholder:text-dim"
         />
       </label>
-      <div ref={listRef} id={`${id}-fonts`} role="listbox" aria-label="Fonts" className="-mx-1 flex max-h-64 flex-col overflow-y-auto px-1">
+      <div ref={listRef} id={`${id}-fonts`} role="listbox" aria-label="Fonts" className="-mx-1 flex max-h-[min(12rem,24dvh)] flex-col overflow-y-auto px-1">
         {suggested.length ? (
           <div role="group" aria-label="Suggested" className="flex flex-col">
             {suggested.map((option, index) => row(option, index))}

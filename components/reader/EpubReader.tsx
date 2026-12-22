@@ -10,6 +10,7 @@ import type { Highlight, ReadingFont, ReadingTheme, SelectionContext } from "@/l
 import { blockText, insidePre, selectedRange, textAround, viewportRect } from "./dom";
 import { openFailure } from "./errors";
 import { addFixations, removeFixations, skipFixations } from "./fixations";
+import { defaults, type Layout } from "./profile";
 import { cssFamily } from "./fonts";
 import type { FoliateTTS } from "./narrator";
 import { glanceAt } from "./glance";
@@ -143,8 +144,6 @@ const FOLIATE_OVERLAYER = "/vendor/foliate-js/overlayer.js";
 const OVERSCROLL_TO_TURN = 260;
 /** Wheel events further apart than this start a new overscroll gesture. */
 const GESTURE_GAP_MS = 400;
-/** Book text column width: about 66 characters of Literata at 18px. */
-const COLUMN_WIDTH = "570px";
 /** Keys that move through the book. */
 const NAV_KEYS = new Set(["ArrowRight", "ArrowLeft", "ArrowUp", "ArrowDown", "PageUp", "PageDown", "Home", "End", " "]);
 /** Pages mode's top and foot margin while the read-along controls are open: their height and offset, and a little air. */
@@ -206,7 +205,7 @@ const readFontFaces = (): string => {
  * here. Scroll mode pads the section's column top and bottom; in Pages mode
  * foliate keeps its own page margins. A font that isn't installed falls through to Literata.
  */
-const readingCss = (host: HTMLElement, paged: boolean, font: ReadingFont) => {
+const readingCss = (host: HTMLElement, paged: boolean, font: ReadingFont, layout: Layout) => {
   const style = getComputedStyle(host);
   const token = (name: string) => style.getPropertyValue(name).trim();
   const literata = `${token("--font-literata") || "Literata"}, Georgia, serif`;
@@ -217,16 +216,16 @@ html, body { background: transparent !important; }
 body {
   color: ${token("--color-prose")} !important;
   font-family: ${font === null ? literata : `${cssFamily(font)}, ${literata}`} !important;
-  font-size: 18px !important;
-  line-height: 1.7 !important;
+  font-size: ${layout.size}px !important;
+  line-height: ${layout.leading} !important;
   padding: ${paged ? "0" : "56px 0 160px"} !important;
   -webkit-font-smoothing: antialiased;
   text-rendering: optimizeLegibility;
 }
 body * { color: inherit !important; background-color: transparent !important; border-color: ${token("--prose-rule")} !important; }
 body *:not(pre, pre *, code, kbd, samp) { font-family: inherit !important; }
-p, li, blockquote, dd, dt { line-height: 1.7 !important; }
-p { hyphens: auto; }
+p, li, blockquote, dd, dt { line-height: ${layout.leading} !important; }
+p { margin-block: ${layout.gap}em !important; font-size: ${layout.size}px !important; hyphens: auto; }
 h1, h2, h3, h4, h5, h6 { color: ${token("--prose-heading")} !important; line-height: 1.3 !important; letter-spacing: -0.01em; }
 a { text-decoration-color: color-mix(in srgb, currentColor 35%, transparent) !important; text-underline-offset: 3px; }
 pre, code, kbd, samp { font-family: "JetBrains Mono", ui-monospace, Menlo, monospace !important; font-size: 0.82em !important; }
@@ -248,6 +247,7 @@ export function EpubReader({
   theme,
   boldStarts,
   font,
+  layout = defaults,
   spotlight,
   readAloud,
   onReadAloudStop,
@@ -488,7 +488,10 @@ export function EpubReader({
   const applyStyles = useEffectEvent(() => {
     const renderer = viewRef.current?.renderer;
     const host = hostRef.current;
-    if (renderer && host) renderer.setStyles(readingCss(host, pagedRef.current, font));
+    if (renderer && host) {
+      renderer.setAttribute("max-inline-size", layout.width + "px");
+      renderer.setStyles(readingCss(host, pagedRef.current, font, layout));
+    }
   });
 
   /* Foliate re-lays out the open section and returns to the passage that was in view. */
@@ -510,7 +513,7 @@ export function EpubReader({
   /* New colours or a new font: foliate lays the section out again and returns to the passage that was in view. */
   useEffect(() => {
     if (openRef.current) applyStyles();
-  }, [theme, font]);
+  }, [theme, font, layout]);
 
   /* Marking keeps foliate's place, a live range, on the same words, so laying out again returns to it the way
      a change of colours or font does. Highlights are drawn again from their CFIs, since a range can shift
@@ -778,7 +781,6 @@ export function EpubReader({
       if (disposed) return;
       openRef.current = true;
       const { renderer } = view;
-      renderer.setAttribute("max-inline-size", COLUMN_WIDTH);
       applyMode(modeNow() === "pages");
       renderer.addEventListener("scroll", onScroll);
       columns.observe(host);

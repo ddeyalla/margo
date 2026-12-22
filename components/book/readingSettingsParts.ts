@@ -1,6 +1,8 @@
 import type { ReadingFont, ReadingTheme } from "@/lib/shared/types";
 
 export interface ReadingSettingsProps {
+  appearance: import("./useAppearance").Appearance;
+  format: import("@/lib/shared/types").BookFormat;
   theme: ReadingTheme;
   onTheme(theme: ReadingTheme): void;
   boldStarts: boolean;

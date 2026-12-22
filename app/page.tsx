@@ -1,3 +1,4 @@
+import { ImportDocument } from "@/components/library/ImportDocument";
 import { Suspense } from "react";
 import { connection } from "next/server";
 import Link from "next/link";
@@ -30,6 +31,7 @@ async function HomeHeader() {
       <h1 className="text-display text-paper">Margo</h1>
       <div className="ml-auto flex items-center gap-2">
         <LibrarySearch />
+        <ImportDocument />
         <Link
           href="/notes"
           className="inline-flex h-7 items-center gap-1.5 rounded-sm bg-panel-raised px-2.5 text-label font-medium text-paper shadow-chip hover:bg-panel-hover"

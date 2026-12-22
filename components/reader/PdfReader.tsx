@@ -1,11 +1,9 @@
 "use client";
 
-import { useEffect, useEffectEvent, useImperativeHandle, useRef, useState } from "react";
-import { ScanText, X } from "lucide-react";
+import { useEffect, useEffectEvent, useImperativeHandle, useRef } from "react";
 import type { PDFDocumentLoadingTask, PDFDocumentProxy, PDFPageProxy, RenderTask, TextLayer } from "pdfjs-dist";
 import { normalizeText, trimAfter, trimBefore } from "@/lib/shared/context";
 import { tailExcerpt } from "@/lib/shared/resume";
-import { IconButton } from "@/components/ui";
 import { samePassage } from "@/lib/shared/quotes";
 import type { Anchor, Highlight, Position, SelectionContext } from "@/lib/shared/types";
 import { blockText, selectedRange, viewportRect } from "./dom";
@@ -20,19 +18,15 @@ import {
   pageText,
   rangeInLayer,
   readOutline,
-  samplePages,
   textPieces,
   type OutlineEntry,
 } from "./pdf";
+import { cssFamily } from "./fonts";
+import { defaults, type Layout } from "./profile";
+import { pageMargin, pageWidth, paragraphs, recognize } from "./pdf-layout";
 import { mergeLineBoxes, unionBox } from "./rects";
 import type { ReaderProps } from "./types";
 
-/** Widest a page is drawn, so wide windows don't blow pages up past comfortable reading. */
-const MAX_PAGE_WIDTH = 960;
-/** Space kept on each side of the page column. */
-const GUTTER = 32;
-/** Space kept above and below the page in Pages mode, where each page fits the pane's height. */
-const PAGE_MARGIN = 20;
 /** Space left above a chapter's heading when jumping to it. */
 const ENTRY_MARGIN = 24;
 /** Pages within two screens of the viewport are drawn; the rest are released. */
@@ -42,6 +36,10 @@ type PdfPosition = Extract<Position, { kind: "pdf" }>;
 
 interface Slot {
   page: number;
+  margin?: number;
+  measured?: number;
+  previewOpen?: boolean;
+  ocr?: AbortController;
   /** Holds the page. In Pages mode it is one screen tall with the page centred, and its top is where scrolling snaps. */
   sheet: HTMLDivElement;
   el: HTMLDivElement;
@@ -66,7 +64,7 @@ interface Engine {
   /** Whether pages are laid out one per screen, as the engine has them now. */
   isPaged(): boolean;
   /** Switches between one continuous column and one page per screen, keeping the page in view. */
-  setPaged(paged: boolean): void;
+  setPaged(paged: boolean, layout: Layout, font: string | null): void;
   /** A page's text, read from the document when the page hasn't drawn yet, or null if it can't be. */
   textOf(page: number): Promise<string | null>;
 }
@@ -120,8 +118,6 @@ const isCancelled = (error: unknown) =>
 
 const percent = (value: number, total: number) => `${(value / Math.max(1, total)) * 100}%`;
 
-/** Pages checked for text before calling a PDF a scan. */
-const SCAN_SAMPLES = 8;
 
 /* One small canvas, reused, to read a rendered page's colours from. */
 let sampler: CanvasRenderingContext2D | null = null;
@@ -144,7 +140,7 @@ const toneOf = (canvas: HTMLCanvasElement): "light" | "dark" => {
  * drawn and leaves the set, so a later repaint doesn't glow it again.
  */
 const paintPage = (slot: Slot | undefined, highlights: Map<string, Highlight>, made: Set<string>) => {
-  const layer = slot?.textReady ? slot.el.querySelector(":scope > .textLayer") : null;
+  const layer = slot?.textReady ? slot.el.querySelector(":scope > .textLayer, :scope > .pdf-prose") : null;
   const marks = slot?.el.querySelector(":scope > .pdf-marks");
   if (!slot || !layer || !marks) return;
   const page = slot.el.getBoundingClientRect();
@@ -180,6 +176,8 @@ export function PdfReader({
   bookId,
   initialPosition,
   mode,
+  layout = defaults,
+  pdfFont = null,
   onReady,
   onSelectionChange,
   onPositionChange,
@@ -193,9 +191,6 @@ export function PdfReader({
   /* Outlives page renders and document loads: pages read it each time they draw. */
   const highlightsRef = useRef(new Map<string, Highlight>());
   const madeRef = useRef(new Set<string>());
-  /* No sampled page has any text: the PDF is pictures of pages. */
-  const [scanned, setScanned] = useState(false);
-
   /** The selection, if it lies inside this reader's pages. */
   const ownRange = (): Range | null => {
     const range = selectedRange(document);
@@ -205,7 +200,7 @@ export function PdfReader({
   const readSelection = (): SelectionContext | null => {
     const range = ownRange();
     const rect = range && viewportRect(range);
-    const layerOf = (node: Node) => (node instanceof Element ? node : node.parentElement)?.closest<HTMLElement>(".textLayer");
+    const layerOf = (node: Node) => (node instanceof Element ? node : node.parentElement)?.closest<HTMLElement>(".textLayer, .pdf-prose");
     const startLayer = range && layerOf(range.startContainer);
     if (!range || !rect || !startLayer) return null;
     const { texts, outline } = engineRef.current;
@@ -230,7 +225,7 @@ export function PdfReader({
     const pageBox = layer.getBoundingClientRect();
     const top = keepEnd ? 0 : (rect.top - pageBox.top) / Math.max(1, pageBox.height);
     return {
-      text: normalizeText(flowText(blockText(kept.cloneContents()))),
+      text: normalizeText(flowText(layer.matches(".pdf-prose") ? text.slice(start, end) : blockText(kept.cloneContents()))),
       before: trimBefore(flowText((texts.get(page - 1) ?? "") + "\n" + text.slice(0, start))),
       after: trimAfter(flowText(text.slice(end) + "\n" + (texts.get(page + 1) ?? ""))),
       anchor: { kind: "pdf", page, start, end },
@@ -269,14 +264,16 @@ export function PdfReader({
     const scroller = scrollRef.current;
     const slot = anchor.kind === "pdf" ? engineRef.current.slots[anchor.page - 1] : null;
     if (!scroller || !slot || anchor.kind !== "pdf") return false;
-    if (engineRef.current.isPaged()) {
+    if (engineRef.current.isPaged() && slot.sheet.offsetHeight <= scroller.clientHeight) {
       scroller.scrollTo({ top: slot.sheet.offsetTop, behavior: "smooth" });
       return true;
     }
     /* A page far from the one shown hasn't drawn, so its text is read here to place the anchor within it. */
     const length = (await engineRef.current.textOf(anchor.page))?.length;
     if (ticket !== moves.current) return true;
-    const within = length ? (anchor.start / length) * slot.el.offsetHeight : 0;
+    const layer = slot.el.querySelector(".pdf-prose, .textLayer");
+    const hit = layer && rangeInLayer(layer, anchor.start, anchor.end)?.getBoundingClientRect();
+    const within = hit ? hit.top - slot.el.getBoundingClientRect().top : length ? (anchor.start / length) * slot.el.offsetHeight : 0;
     scroller.scrollTo({ top: Math.max(0, slot.el.offsetTop + within - scroller.clientHeight / 3), behavior: "smooth" });
     return true;
   };
@@ -309,7 +306,18 @@ export function PdfReader({
       const scroller = scrollRef.current;
       const { slots } = engineRef.current;
       if (!scroller || !slots.length) return;
-      const next = slots[slotAt(slots, scroller.scrollTop + scroller.clientHeight / 2).page - 1 + direction];
+      const current = slotAt(slots, scroller.scrollTop + 2);
+      const next = slots[current.page - 1 + direction];
+      const top = current.sheet.offsetTop;
+      const bottom = top + current.sheet.offsetHeight - scroller.clientHeight;
+      if (direction > 0 && scroller.scrollTop < bottom - 2) {
+        scroller.scrollTop = Math.min(bottom, scroller.scrollTop + scroller.clientHeight * 0.9);
+        return;
+      }
+      if (direction < 0 && scroller.scrollTop > top + 2) {
+        scroller.scrollTop = Math.max(top, scroller.scrollTop - scroller.clientHeight * 0.9);
+        return;
+      }
       /* A page turn lands at once, as a book page does; gliding there would slow every turn. */
       if (next) scroller.scrollTo({ top: next.sheet.offsetTop, behavior: "instant" });
     },
@@ -352,11 +360,12 @@ export function PdfReader({
   const emitError = useEffectEvent(onError);
   const emitHighlightClick = useEffectEvent(onHighlightClick);
   const startPosition = useEffectEvent(() => (initialPosition?.kind === "pdf" ? initialPosition : null));
+  const appearanceNow = useEffectEvent(() => ({ layout, pdfFont }));
   const pagedNow = useEffectEvent(() => mode === "pages");
 
   useEffect(() => {
-    engineRef.current.setPaged(mode === "pages");
-  }, [mode]);
+    engineRef.current.setPaged(mode === "pages", layout, pdfFont);
+  }, [mode, layout, pdfFont]);
 
   const emitInteract = useEffectEvent(() => onInteract?.());
   useEffect(() => {
@@ -384,6 +393,8 @@ export function PdfReader({
     let observer: IntersectionObserver | null = null;
     let resizer: ResizeObserver | null = null;
     let paged = pagedNow();
+    let { layout: prefs, pdfFont: family } = appearanceNow();
+    const scans = new Map<number, string>();
     /* The column's fitted width, and in Pages mode the pane height each page fits. */
     let width = 0;
     let height = 0;
@@ -392,17 +403,35 @@ export function PdfReader({
     let resizeTimer = 0;
     let pointerDown = false;
 
-    const fitWidth = () => Math.max(240, Math.min(MAX_PAGE_WIDTH, scroller.clientWidth - GUTTER * 2));
+    const fitWidth = () => Math.max(160, scroller.clientWidth - 48);
 
     const sizeSlot = (slot: Slot) => {
       const ratio = slot.ratio ?? baseRatio;
-      slot.width = paged ? Math.max(120, Math.min(width, Math.floor((height - PAGE_MARGIN * 2) / ratio))) : width;
-      slot.el.style.width = `${slot.width}px`;
-      slot.el.style.height = `${Math.round(slot.width * ratio)}px`;
-      slot.sheet.style.height = paged ? `${height}px` : "";
+      const target = prefs.reader ? width : pageWidth(prefs, width, height, ratio / (1 - 2 * (prefs.crop ? slot.margin ?? 0 : 0)));
+      const margin = !prefs.reader && prefs.crop ? slot.margin ?? 0 : 0;
+      slot.width = Math.round(target / (1 - margin * 2));
+      slot.sheet.style.width = target + "px";
+      slot.sheet.style.minHeight = paged ? height + "px" : "";
+      slot.el.style.width = slot.width + "px";
+      slot.el.style.height = (slot.measured ?? Math.round(slot.width * ratio)) + "px";
+    };
+
+    const styleArticle = (slot: Slot, article: HTMLElement) => {
+      slot.el.style.width = Math.min(prefs.width, width) + "px";
+      article.style.fontSize = prefs.size + "px";
+      article.style.lineHeight = String(prefs.leading);
+      article.style.fontFamily = family ? cssFamily(family) : "";
+      article.style.setProperty("--paragraph-gap", prefs.gap + "em");
     };
 
     const release = (slot: Slot) => {
+      if (slot.el.hasAttribute("data-reflow")) {
+        slot.previewOpen = slot.el.querySelector("details")?.open;
+        slot.measured = slot.el.offsetHeight;
+        slot.el.style.height = slot.measured + "px";
+        delete slot.el.dataset.reflow;
+      }
+      slot.ocr?.abort();
       slot.generation += 1;
       slot.task?.cancel();
       slot.textLayer?.cancel();
@@ -434,55 +463,160 @@ export function PdfReader({
         const unscaled = page.getViewport({ scale: 1 });
         slot.ratio = unscaled.height / unscaled.width;
         sizeSlot(slot);
-        const viewport = page.getViewport({ scale: slot.width / unscaled.width });
-        const pixelRatio = window.devicePixelRatio || 1;
-        const canvas = document.createElement("canvas");
-        canvas.width = Math.floor(viewport.width * pixelRatio);
-        canvas.height = Math.floor(viewport.height * pixelRatio);
+        // Classify first. A readable page needs only text until its source preview opens.
+        const content = await page.getTextContent().catch(() => null);
+        if (generation !== slot.generation) return;
+        const source = content ? pageText(content) : "";
+        const scan = !source.trim();
+        const recognized = scan && prefs.reader ? scans.get(slot.page) : undefined;
+        texts.set(slot.page, recognized ?? source);
+        let blocks = prefs.reader && content && !page.rotate ? paragraphs(content) : null;
+        if (recognized) blocks = [{ text: recognized, kind: "body" }];
+
         const marks = document.createElement("div");
         marks.className = "pdf-marks";
-        const layer = document.createElement("div");
-        layer.className = "textLayer";
-        layer.dataset.page = String(slot.page);
-        slot.el.style.setProperty("--total-scale-factor", String(viewport.scale));
-        slot.el.replaceChildren(canvas, marks, layer);
-        const task = page.render({ canvas, viewport, transform: pixelRatio === 1 ? undefined : [pixelRatio, 0, 0, pixelRatio, 0, 0] });
-        /* The page shows once painted, even if its text layer later fails. A release can cancel this; that rejection is expected. */
-        task.promise.then(
-          () => {
-            if (generation === slot.generation) slot.el.dataset.tone = toneOf(canvas);
-          },
-          () => undefined,
-        );
-        slot.task = task;
-        const content = await page.getTextContent();
-        if (generation !== slot.generation) return;
-        texts.set(slot.page, pageText(content));
-        slot.textLayer = new pdfjs.TextLayer({ textContentSource: content, container: layer, viewport });
-        await Promise.all([slot.task.promise, slot.textLayer.render()]);
-        if (generation !== slot.generation) return;
-        const endOfContent = document.createElement("div");
-        endOfContent.className = "endOfContent";
-        layer.append(endOfContent);
+        const canvas = document.createElement("canvas");
+        const draw = async (displayWidth: number) => {
+          const viewport = page.getViewport({ scale: displayWidth / unscaled.width });
+          const pixelRatio = Math.min(
+            Math.max(window.devicePixelRatio || 1, scan ? 1500 / viewport.width : 1.5),
+            Math.sqrt(9000000 / (viewport.width * viewport.height)),
+            8192 / Math.max(viewport.width, viewport.height),
+          );
+          canvas.width = Math.floor(viewport.width * pixelRatio);
+          canvas.height = Math.floor(viewport.height * pixelRatio);
+          slot.task = page.render({ canvas, viewport, transform: pixelRatio === 1 ? undefined : [pixelRatio, 0, 0, pixelRatio, 0, 0] });
+          await slot.task.promise;
+          if (generation === slot.generation) slot.el.dataset.tone = toneOf(canvas);
+        };
+        if (!blocks) {
+          slot.el.replaceChildren(canvas, marks);
+          await draw(slot.width);
+          if (generation !== slot.generation) return;
+        }
+        if (!prefs.reader && prefs.crop && slot.margin === undefined) {
+          const position = currentPosition();
+          slot.margin = pageMargin(canvas);
+          sizeSlot(slot);
+          if (slot.page <= position.page) restore(position);
+        }
+        if (prefs.reader && scan && !recognized) {
+          slot.ocr = new AbortController();
+          const label = document.createElement("span");
+          label.className = "pdf-status";
+          label.textContent = "Recognizing text on this Mac…";
+          slot.el.append(label);
+          const text = await recognize(canvas, slot.ocr.signal);
+          if (generation !== slot.generation) return;
+          if (text) {
+            scans.set(slot.page, text);
+            texts.set(slot.page, text);
+            blocks = [{ text, kind: "body" }];
+            label.remove();
+          } else label.textContent = "No text recognized · Original page";
+        }
+        if (blocks) {
+          const before = currentPosition();
+          const article = document.createElement("article");
+          article.className = "pdf-prose font-reading text-prose";
+          article.dataset.page = String(slot.page);
+          for (const block of blocks) {
+            const row = document.createElement(block.kind === "heading" || block.kind === "title" ? "h2" : "p");
+            row.className = block.kind;
+            // Soft hyphen + zero-width space occupy the same two offsets as hyphen + newline.
+            row.textContent = block.text.replace(/(\w)[-‐]\n(?=[a-z])/g, "$1\u00ad\u200b");
+            if (block.cells) {
+              row.replaceChildren(...block.cells.map(text => {
+                const cell = document.createElement("span");
+                cell.textContent = text;
+                return cell;
+              }));
+              row.classList.add("cells");
+            }
+            article.append(row);
+          }
+          const details = document.createElement("details");
+          const summary = document.createElement("summary");
+          summary.className = "cursor-pointer py-2 text-label text-page-dim";
+          summary.textContent = (scan ? "Recognized text · Verify against " : "Original · ") + "page " + slot.page;
+          details.append(summary);
+          // Reserve the final aspect ratio before painting. Never mount an original-size
+          // canvas over the text while scrolling back to a previously released page.
+          const preview = document.createElement("div");
+          preview.style.aspectRatio = String(unscaled.width / unscaled.height);
+          details.append(preview);
+          // Show source diagrams, tables and formulae alongside the transcript.
+          details.open = slot.previewOpen ?? (!scan && /(?:^|\n)\s*(?:Figure|Fig\.|Table)\s*\d|[∑∫√∏≈≠≤≥]/iu.test(source));
+          details.ontoggle = () => {
+            if (generation !== slot.generation) return;
+            slot.previewOpen = details.open;
+            paintPage(slot, highlightsRef.current, madeRef.current);
+            if (!details.open || preview.childElementCount) return;
+            preview.append(canvas);
+            if (!slot.task) {
+              void draw(Math.min(prefs.width, width)).catch(() => {
+                if (generation !== slot.generation) return;
+                slot.task = null;
+                preview.replaceChildren();
+                summary.textContent = "Preview unavailable · Reopen to retry";
+              });
+            }
+          };
+          slot.el.dataset.reflow = "";
+          styleArticle(slot, article);
+          slot.el.style.height = "auto";
+          slot.el.replaceChildren(marks, details, article);
+          if (before.page >= slot.page && scroller.scrollTop > 0) restore(before);
+        } else {
+          if ((prefs.reader && !scan) || (!prefs.reader && scan)) {
+            const label = document.createElement("span");
+            label.className = "pdf-status";
+            label.textContent = scan ? "Scanned page · Choose Aa → Reader to recognize text" : "Original layout · page " + slot.page;
+            slot.el.append(label);
+          }
+          if (!content) return;
+          const layer = document.createElement("div");
+          layer.className = "textLayer";
+          layer.dataset.page = String(slot.page);
+          slot.el.append(layer);
+          // Margin trimming enlarged the canvas. Match the text layer to its final size.
+          const finalViewport = page.getViewport({ scale: slot.width / unscaled.width });
+          slot.el.style.setProperty("--total-scale-factor", String(finalViewport.scale));
+          slot.textLayer = new pdfjs.TextLayer({ textContentSource: content, container: layer, viewport: finalViewport });
+          await slot.textLayer.render();
+          if (generation !== slot.generation) return;
+          const endOfContent = document.createElement("div");
+          endOfContent.className = "endOfContent";
+          layer.append(endOfContent);
+        }
         slot.textReady = true;
         paintPage(slot, highlightsRef.current, madeRef.current);
       } catch (error) {
-        if (generation === slot.generation && !isCancelled(error)) delete slot.el.dataset.rendered;
+        if (generation === slot.generation && !isCancelled(error)) {
+          delete slot.el.dataset.rendered;
+          const retry = document.createElement("button");
+          retry.className = "pdf-status";
+          retry.style.pointerEvents = "auto";
+          retry.textContent = "Page " + slot.page + " could not fully load · Retry";
+          retry.onclick = () => { release(slot); void render(slot); };
+          slot.el.append(retry);
+        }
       }
     };
 
     /* Scroll mode reads the page at the top edge; Pages mode reads the page filling the screen. */
     const currentPosition = (): PdfPosition => {
       const top = scroller.scrollTop;
-      const slot = slotAt(slots, paged ? top + scroller.clientHeight / 2 : top + 1);
-      const offset = paged ? 0 : Math.min(1, Math.max(0, (top - slot.el.offsetTop) / Math.max(1, slot.el.offsetHeight)));
+      const slot = slotAt(slots, top + 1);
+      const offset = Math.min(1, Math.max(0, (top - slot.sheet.offsetTop) / Math.max(1, slot.sheet.offsetHeight)));
       const max = scroller.scrollHeight - scroller.clientHeight;
       return { kind: "pdf", page: slot.page, offset, fraction: max > 0 ? Math.min(1, top / max) : 0 };
     };
 
     const restore = (position: { page: number; offset: number }) => {
       const slot = slots[Math.min(slots.length, Math.max(1, position.page)) - 1];
-      if (slot) scroller.scrollTop = paged ? slot.sheet.offsetTop : slot.el.offsetTop + position.offset * slot.el.offsetHeight;
+      if (slot) scroller.scrollTop = slot.sheet.offsetTop + Math.min(position.offset * slot.sheet.offsetHeight,
+        paged ? Math.max(0, slot.sheet.offsetHeight - scroller.clientHeight) : Infinity);
     };
 
     const observeAll = () => {
@@ -501,28 +635,47 @@ export function PdfReader({
     };
 
     /* Sizes every page for the pane and the mode, keeping the same page in view. The position is read before anything moves. */
-    const relayout = (nextPaged = paged) => {
+    const relayout = (nextPaged = paged, nextPrefs = prefs, nextFamily = family) => {
       const nextWidth = fitWidth();
       const nextHeight = scroller.clientHeight;
-      const unchanged = nextPaged === paged && Math.abs(nextWidth - width) < 1 && (!paged || Math.abs(nextHeight - height) < 1);
+      const unchanged = nextPrefs === prefs && nextFamily === family && nextPaged === paged && nextWidth === width && nextHeight === height;
+      const restyle = prefs.reader && nextPrefs.reader && width === nextWidth && height === nextHeight && paged === nextPaged;
+      prefs = nextPrefs;
+      family = nextFamily;
       if (!slots.length || unchanged) {
         paged = nextPaged;
         return;
       }
       const position = currentPosition();
+      const page = slots[position.page - 1];
+      const edge = scroller.getBoundingClientRect().top;
+      const paragraph = restyle && position.offset > 0
+        ? Array.from(page.el.querySelectorAll<HTMLElement>(".pdf-prose > *")).find(row => row.getBoundingClientRect().bottom > edge)
+        : null;
+      const previousTop = paragraph?.getBoundingClientRect().top;
       paged = nextPaged;
       width = nextWidth;
       height = nextHeight;
       scroller.toggleAttribute("data-paged", paged);
       for (const slot of slots) {
+        if (restyle) {
+          const article = slot.el.querySelector<HTMLElement>(".pdf-prose");
+          if (article) {
+            styleArticle(slot, article);
+            paintPage(slot, highlightsRef.current, madeRef.current);
+          }
+          continue;
+        }
         release(slot);
+        slot.measured = undefined;
         sizeSlot(slot);
       }
-      restore(position);
-      observeAll();
+      if (paragraph && previousTop !== undefined) scroller.scrollTop += paragraph.getBoundingClientRect().top - previousTop;
+      else restore(position);
+      if (!restyle) observeAll();
     };
     engine.isPaged = () => paged;
-    engine.setPaged = (next) => relayout(next);
+    engine.setPaged = relayout;
     engine.textOf = async (page) => {
       const known = texts.get(page);
       if (known !== undefined || !doc) return known ?? null;
@@ -546,7 +699,7 @@ export function PdfReader({
       if (!slots.length) return;
       const position = currentPosition();
       /* Pages mode shows the whole page, so its chapter is the one in effect at the page's middle. */
-      const chapter = chapterAt(engine.outline, position.page, paged ? 0.5 : position.offset);
+      const chapter = chapterAt(engine.outline, position.page, paged && !prefs.reader ? 0.5 : position.offset);
       const now = performance.now();
       const last = sent?.position;
       const turned = !sent || last?.page !== position.page || sent.chapter !== chapter;
@@ -656,17 +809,6 @@ export function PdfReader({
       if (disposed) return;
       emitReady({ title: usableTitle(info?.Title), author, toc: engine.outline });
       onScroll();
-      const loaded = doc;
-      const pagesWithText = await Promise.all(
-        samplePages(loaded.numPages, SCAN_SAMPLES).map((n) =>
-          loaded
-            .getPage(n)
-            .then((page) => page.getTextContent())
-            .then((content) => content.items.some((item) => "str" in item && item.str.trim() !== ""))
-            .catch(() => true),
-        ),
-      );
-      if (!disposed && !pagesWithText.some(Boolean)) setScanned(true);
     })().catch((error: unknown) => {
       if (!disposed) emitError(openFailure("pdf", error));
     });
@@ -692,26 +834,9 @@ export function PdfReader({
 
   return (
     <div className="relative size-full">
-      <div ref={scrollRef} className="pdf-scroller relative size-full overflow-y-auto overflow-x-hidden bg-page">
-        <div ref={columnRef} className="pdf-column flex flex-col items-center gap-4 px-8 py-10" />
+      <div ref={scrollRef} className="pdf-scroller relative size-full overflow-auto bg-page">
+        <div ref={columnRef} className="pdf-column flex min-w-full w-max flex-col items-center gap-4 px-6 py-10" />
       </div>
-      {scanned ? (
-        <div
-          role="status"
-          className="animate-rise absolute bottom-5 left-1/2 flex w-max max-w-[min(460px,calc(100%-24px))] -translate-x-1/2 items-start gap-2.5 rounded-lg bg-panel-raised py-2.5 pl-3 pr-1.5 shadow-float"
-        >
-          <ScanText aria-hidden className="mt-0.5 size-4 shrink-0 text-fog" />
-          <div className="min-w-0 py-px">
-            <p className="text-body font-medium text-paper">This PDF has no selectable text</p>
-            <p className="mt-0.5 text-label leading-relaxed text-dim">
-              Its pages are scanned images. You can read it here, but highlights, notes and the tutor need text to select.
-            </p>
-          </div>
-          <IconButton label="Dismiss" size="sm" onClick={() => setScanned(false)}>
-            <X />
-          </IconButton>
-        </div>
-      ) : null}
     </div>
   );
 }

@@ -33,6 +33,7 @@ const PDF_THEMES: { value: ReadingTheme; label: string; icon: ReactNode }[] = [
 
 /** The bar above the book. The spotlight clears it away. */
 export function BookHeader({
+  appearance,
   title,
   spot,
   format,
@@ -65,6 +66,7 @@ export function BookHeader({
   format: BookFormat;
   /** The book could not be opened, so the controls that need a page are off. */
   failed: boolean;
+  appearance: import("./useAppearance").Appearance;
   settings: BookSettings;
   choose: ChooseSetting;
   onToggleChapters(): void;
@@ -127,17 +129,17 @@ export function BookHeader({
       <IconButton label={`Search the library (${SEARCH_SHORTCUT})`} onClick={onSearch}>
         <Search />
       </IconButton>
-      {format !== "pdf" && (
-        <ReadingSettings
-          theme={settings.epubPage}
-          onTheme={(theme) => choose("epubPage", theme)}
+      <ReadingSettings
+          appearance={appearance}
+          format={format}
+          theme={appearance.profile.theme}
+          onTheme={(theme) => appearance.update({ theme })}
           boldStarts={settings.boldStarts}
           onBoldStarts={(on) => choose("boldStarts", on)}
-          font={settings.readingFont}
+          font={appearance.profile.font}
           onPreviewFont={onPreviewFont}
           onFont={onFont}
         />
-      )}
       <Popover open={open} onOpenChange={setOpen}>
         <PopoverTrigger aria-label="Reading tools" title="Reading tools" className="flex size-7 shrink-0 items-center justify-center rounded-sm text-fog hover:bg-tint">
           <Ellipsis className="size-4" />

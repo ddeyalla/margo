@@ -49,6 +49,7 @@ import { tailExcerpt } from "@/lib/shared/resume";
 import type { Anchor, Highlight, Position, ReadingFont, SelectionContext } from "@/lib/shared/types";
 import { selectedRange, viewportRect } from "./dom";
 import { openFailure } from "./errors";
+import { defaults } from "./profile";
 import { cssFamily } from "./fonts";
 import { glanceAt, sentenceAround } from "./glance";
 import { mergeLineBoxes, unionBox, type Box } from "./rects";
@@ -427,6 +428,7 @@ export function MarkdownReader({
   initialPosition,
   mode,
   font = null,
+  layout = defaults,
   glanceMode = false,
   onReady,
   onSelectionChange,
@@ -515,7 +517,7 @@ export function MarkdownReader({
     const observer = new ResizeObserver(() => setLayoutTick((n) => n + 1));
     observer.observe(article);
     return () => observer.disconnect();
-  }, [payload, font]);
+  }, [payload, font, layout]);
 
   const citationsByNumber = useMemo(() => {
     const map = new Map<number, ResourceCitation>();
@@ -1032,9 +1034,13 @@ export function MarkdownReader({
     [payload, citationsByNumber, handleCitationHover, handleCitationLeave, handleCitationClick],
   );
 
-  const fontStyle: CSSProperties | undefined = font ? { fontFamily: cssFamily(font) } : undefined;
+  const fontStyle = {
+    fontFamily: font ? cssFamily(font) : undefined,
+    fontSize: layout.size, lineHeight: layout.leading, maxWidth: layout.width,
+    "--paragraph-gap": layout.gap + "em",
+  } as CSSProperties;
   const meta = payload?.parsed.meta;
-  const provenance = [meta?.author, meta?.publishedAt].filter(Boolean).join(" · ");
+  const provenance = [meta?.author, meta?.publishedAt].filter(value => value && value !== "unknown").join(" · ");
 
   return (
     <div

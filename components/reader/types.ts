@@ -81,6 +81,8 @@ export interface ReaderHandle {
 }
 
 export interface ReaderProps {
+  layout?: import("./profile").Layout;
+  pdfFont?: import("@/lib/shared/types").ReadingFont;
   ref: Ref<ReaderHandle>;
   bookId: BookId;
   initialPosition: Position | null;

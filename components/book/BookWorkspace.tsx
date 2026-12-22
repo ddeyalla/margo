@@ -48,6 +48,7 @@ import { FocusRecap, GoDeeperSheet, prefetchPanels, QuizSheet, ReviewSheet, Shee
 import { SidePanel } from "./SidePanel";
 import { TOC_WIDTH, useTocDocked } from "./tocLayout";
 import { useActivity } from "./useActivity";
+import { useAppearance } from "./useAppearance";
 import { useBookSettings, type BookSettings } from "./useBookSettings";
 import { useOpeningNotice } from "./useOpeningNotice";
 import { usePositionSaver } from "./usePositionSaver";
@@ -113,8 +114,10 @@ export function BookWorkspace({
   const handleClass = clsx(HANDLE, stacked ? "h-2" : "w-2");
   const panel = useTutorPanel();
   const [settings, choose, showUnsaved] = useBookSettings(saved);
+  const appearance = useAppearance(book.id, settings, choose);
+  const { profile } = appearance;
   const mode = book.format === "md" ? "scroll" : settings.readingMode;
-  const { panelTab: tab, chaptersOpen: tocOpen, pdfPage: pdfTheme, epubPage: epubTheme } = settings;
+  const { panelTab: tab, chaptersOpen: tocOpen, pdfPage: pdfTheme } = settings;
   const [meta, setMeta] = useState({
     title: initialState.meta?.title ?? null,
     author: initialState.meta?.author ?? null,
@@ -128,6 +131,7 @@ export function BookWorkspace({
   const [spot] = useState<PlaceStore>(() => createStore<ReadingSpot | null>(null));
   const [error, setError] = useState<OpenFailure | null>(null);
   const appTheme = useResolvedTheme();
+  const epubTheme = profile.theme;
   const pageTheme = (theme: ReadingTheme) => (theme === "auto" ? appTheme : theme);
   /* A font shown on the page while the reader looks through the list, before choosing one. */
   const [previewFont, setPreviewFont] = useState<ReadingFont | undefined>(undefined);
@@ -242,7 +246,7 @@ export function BookWorkspace({
 
   const chooseFont = (font: ReadingFont) => {
     setPreviewFont(undefined);
-    choose("readingFont", font);
+    appearance.update({ font });
   };
 
   const chooseTab = useCallback((next: PanelTab) => choose("panelTab", next), [choose]);
@@ -510,6 +514,7 @@ export function BookWorkspace({
   };
 
   const readerProps: ReaderProps = {
+    layout: profile,
     ref: readerRef,
     bookId: book.id,
     initialPosition: initialState.position,
@@ -541,6 +546,7 @@ export function BookWorkspace({
     <div className="flex h-dvh flex-col bg-ink">
       <title>{`${title} · Margo`}</title>
       <BookHeader
+        appearance={appearance}
         title={title}
         spot={spot}
         format={book.format}
@@ -591,7 +597,7 @@ export function BookWorkspace({
               ref={readerAreaRef}
               onPointerEnter={prefetchToolbar}
               data-dark-pages={(book.format === "pdf" && pageTheme(pdfTheme) === "dark") || undefined}
-              data-reading-theme={(book.format === "epub" || book.format === "md") && epubTheme !== "auto" ? epubTheme : undefined}
+              data-reading-theme={(book.format !== "pdf" || profile.reader) && epubTheme !== "auto" ? epubTheme : undefined}
               className={clsx("relative flex h-full min-w-0 flex-1 flex-col overflow-hidden bg-page", !bare && "rounded-xl shadow-canvas")}
             >
               {annotations.error ? <ErrorBanner message={annotations.error} onDismiss={annotations.dismissError} /> : null}
@@ -606,7 +612,7 @@ export function BookWorkspace({
                         onAttach={attachReader}
                         theme={pageTheme(epubTheme)}
                         boldStarts={settings.boldStarts}
-                        font={previewFont === undefined ? settings.readingFont : previewFont}
+                        font={previewFont === undefined ? profile.font : previewFont}
                         spotlight={spotlight}
                         readAloud={readAloud && { playing: readAloud.playing, rate: settings.readAloudRate, voice: settings.readAloudVoice }}
                         onReadAloudStop={pauseReadAloud}
@@ -617,12 +623,12 @@ export function BookWorkspace({
                       <LazyMarkdownReader
                         {...readerProps}
                         onAttach={attachReader}
-                        font={previewFont === undefined ? settings.readingFont : previewFont}
+                        font={previewFont === undefined ? profile.font : previewFont}
                         onGlance={setGlance}
                         glanceMode={glanceMode}
                       />
                     ) : (
-                      <LazyPdfReader {...readerProps} onAttach={attachReader} />
+                      <LazyPdfReader {...readerProps} pdfFont={previewFont === undefined ? profile.font : previewFont} onAttach={attachReader} />
                     )}
                     {glance ? <GlanceCard key={`${glance.term}|${glance.sentence}`} bookId={book.id} ask={glance} /> : null}
                     {glanceMode && (book.format === "epub" || book.format === "md") ? (

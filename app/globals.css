@@ -718,3 +718,50 @@ div.board-canvas .excalidraw.theme--dark {
 @keyframes explore-grow {
   from { transform: scaleX(0); }
 }
+
+[data-markdown-reader] article :is(p, li) { line-height: inherit; }
+[data-markdown-reader] article p { margin-block: var(--paragraph-gap); }
+
+.pdf-sheet {
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  overflow: clip;
+  flex: none;
+}
+.pdf-page[data-reflow] {
+  background: transparent;
+  border-radius: 0;
+  box-shadow: none;
+  padding-block: 16px;
+}
+.pdf-page[data-reflow] details, .pdf-prose { position: relative; }
+.pdf-page[data-reflow] details { margin-bottom: 0.75rem; }
+.pdf-page[data-reflow] canvas { width: 100%; height: auto; }
+[data-dark-pages] .pdf-page[data-tone="light"] details canvas { filter: invert(0.88) hue-rotate(180deg); }
+.pdf-prose { overflow-wrap: anywhere; }
+.pdf-prose h2 { font-size: 1.18em; font-weight: 650; line-height: 1.35; margin-top: 1em; }
+.pdf-prose .title { font-size: 1.55em; }
+.pdf-prose .small { font-size: 0.85em; }
+.pdf-status {
+  pointer-events: none;
+  position: absolute;
+  right: 0.5rem;
+  top: 0.5rem;
+  background: var(--color-panel-raised);
+  color: var(--color-paper);
+  font-size: 12px;
+  border-radius: 6px;
+  padding: 4px 8px;
+}
+.pdf-prose .cells {
+  display: grid;
+  grid-auto-flow: column;
+  grid-auto-columns: minmax(0, 1fr);
+  gap: 0.6em;
+  line-height: 1.35;
+  font-size: 0.78em;
+  text-align: center;
+}
+.pdf-prose > * { margin-bottom: var(--paragraph-gap); }
+.pdf-prose .small { margin-bottom: calc(var(--paragraph-gap) / 2); }
