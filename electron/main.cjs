@@ -497,6 +497,9 @@ const fail = async (title, detail) => {
 };
 
 const launch = async () => {
+  if (!app.isPackaged && process.platform === "darwin") {
+    app.dock.setIcon(path.join(__dirname, "icon.png"));
+  }
   // The login shell can take seconds to answer, so it runs while the port is probed.
   const shellPath = resolvePath();
   buildMenu();
