@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useEffectEvent, useImperativeHandle, useRef } from "react";
-import type { PDFDocumentLoadingTask, PDFDocumentProxy, PDFPageProxy, RenderTask, TextLayer } from "pdfjs-dist";
+import type { PDFDocumentLoadingTask, PDFDocumentProxy } from "pdfjs-dist";
 import { normalizeText, trimAfter, trimBefore } from "@/lib/shared/context";
 import { tailExcerpt } from "@/lib/shared/resume";
 import { samePassage } from "@/lib/shared/quotes";
@@ -12,53 +12,38 @@ import {
   PDFJS_ASSETS,
   chapterAt,
   flowText,
-  isLightPage,
   loadPdfJs,
   offsetInLayer,
   pageText,
   rangeInLayer,
   readOutline,
-  textPieces,
   type OutlineEntry,
 } from "./pdf";
 import { cssFamily } from "./fonts";
 import { defaults, type Layout } from "./profile";
 import { pageMargin, pageWidth, paragraphs, recognize } from "./pdf-layout";
-import { mergeLineBoxes, unionBox } from "./rects";
+import { createPdfRenderQueue, paintPage, toneOf, type PdfSlot } from "./pdf-queue";
+import { buildReflowContent } from "./pdf-reflow";
+import { unionBox } from "./rects";
 import type { ReaderProps } from "./types";
 
 /** Space left above a chapter's heading when jumping to it. */
 const ENTRY_MARGIN = 24;
-/** Pages within two screens of the viewport are drawn; the rest are released. */
-const RENDER_MARGIN = "200% 0px";
+/** Pages within ~0.75 screens of the viewport stay rendered; farther pages are released to bound GPU & RAM. */
+const RENDER_MARGIN = "75% 0px";
+/** Maximum PDF pages rendered concurrently, prioritized by proximity to the viewport. */
+const MAX_CONCURRENT_RENDERS = 2;
+/** Yield between TextLayer mounts after scrolling settles so multiple pages never cause a >50ms burst. */
+const TEXT_LAYER_STAGGER_MS = 32;
+/** Cap per-page canvas area (~18 MB RGBA) so zoomed or oversized art-book pages never blow GPU staging budgets. */
+const MAX_CANVAS_PIXELS = 4_500_000;
+/** Delay before building the selectable DOM TextLayer while the user is actively scrolling fast. */
+const TEXT_LAYER_IDLE_MS = 140;
 
 type PdfPosition = Extract<Position, { kind: "pdf" }>;
 
-interface Slot {
-  page: number;
-  margin?: number;
-  measured?: number;
-  previewOpen?: boolean;
-  ocr?: AbortController;
-  /** Holds the page. In Pages mode it is one screen tall with the page centred, and its top is where scrolling snaps. */
-  sheet: HTMLDivElement;
-  el: HTMLDivElement;
-  /** Height over width, once the page has been measured. */
-  ratio: number | null;
-  /** The width the page is drawn at, in CSS pixels. */
-  width: number;
-  /** Bumped on every release so a stale render stops. */
-  generation: number;
-  /** The page being drawn, kept so a release can free what pdf.js holds for it. */
-  proxy: PDFPageProxy | null;
-  task: RenderTask | null;
-  textLayer: TextLayer | null;
-  /** The text layer has finished, so highlights can find their characters. */
-  textReady: boolean;
-}
-
 interface Engine {
-  slots: Slot[];
+  slots: PdfSlot[];
   texts: Map<number, string>;
   outline: OutlineEntry[];
   /** Whether pages are laid out one per screen, as the engine has them now. */
@@ -82,6 +67,8 @@ const emptyEngine = (): Engine => ({
 const POSITION_THROTTLE_MS = 250;
 /** How long finding a quoted passage waits for its page to give up its text. */
 const TEXT_WAIT_MS = 3000;
+/** A move within the page smaller than this share of it waits for the resting position. */
+const POSITION_STEP = 0.01;
 
 /** Polls `read` until it gives a value or `ms` pass. */
 const waitFor = async <T,>(read: () => T | undefined, ms: number): Promise<T | undefined> => {
@@ -91,11 +78,9 @@ const waitFor = async <T,>(read: () => T | undefined, ms: number): Promise<T | u
     await new Promise((resolve) => setTimeout(resolve, 100));
   }
 };
-/** A move within the page smaller than this share of it waits for the resting position. */
-const POSITION_STEP = 0.01;
 
 /** The slot whose sheet holds a vertical offset in the scroller, by binary search over sheet tops. */
-const slotAt = (slots: Slot[], y: number): Slot => {
+const slotAt = (slots: PdfSlot[], y: number): PdfSlot => {
   let low = 0;
   let high = slots.length - 1;
   while (low < high) {
@@ -115,61 +100,6 @@ const usableTitle = (value: unknown): string | null => {
 
 const isCancelled = (error: unknown) =>
   error instanceof Error && (error.name === "RenderingCancelledException" || error.name === "AbortException");
-
-const percent = (value: number, total: number) => `${(value / Math.max(1, total)) * 100}%`;
-
-
-/* One small canvas, reused, to read a rendered page's colours from. */
-let sampler: CanvasRenderingContext2D | null = null;
-
-/** "light" for a page of mostly white paper, which dark mode inverts; "dark" for anything else. */
-const toneOf = (canvas: HTMLCanvasElement): "light" | "dark" => {
-  sampler ??= document.createElement("canvas").getContext("2d", { willReadFrequently: true });
-  if (!sampler) return "dark";
-  sampler.canvas.width = 24;
-  sampler.canvas.height = 32;
-  sampler.drawImage(canvas, 0, 0, 24, 32);
-  return isLightPage(sampler.getImageData(0, 0, 24, 32).data) ? "light" : "dark";
-};
-
-/**
- * Draws a rendered page's highlights as tinted boxes between the canvas and
- * the text layer, by finding each one's characters in the text layer. Runs
- * again whenever the page renders, so highlights survive resizes and pages
- * that scroll out and back. A highlight in `made` glows the first time it is
- * drawn and leaves the set, so a later repaint doesn't glow it again.
- */
-const paintPage = (slot: Slot | undefined, highlights: Map<string, Highlight>, made: Set<string>) => {
-  const layer = slot?.textReady ? slot.el.querySelector(":scope > .textLayer, :scope > .pdf-prose") : null;
-  const marks = slot?.el.querySelector(":scope > .pdf-marks");
-  if (!slot || !layer || !marks) return;
-  const page = slot.el.getBoundingClientRect();
-  const drawn: HTMLElement[] = [];
-  let pieces: ReturnType<typeof textPieces> | null = null;
-  for (const highlight of highlights.values()) {
-    const { anchor } = highlight;
-    if (anchor.kind !== "pdf" || anchor.page !== slot.page) continue;
-    pieces ??= textPieces(layer);
-    const range = rangeInLayer(layer, anchor.start, anchor.end, pieces);
-    const glow = made.delete(highlight.id);
-    for (const box of range ? mergeLineBoxes(range.getClientRects()) : []) {
-      const mark = document.createElement("div");
-      mark.className = "pdf-mark";
-      mark.dataset.id = highlight.id;
-      mark.style.left = percent(box.left - page.left, page.width);
-      mark.style.top = percent(box.top - page.top, page.height);
-      mark.style.width = percent(box.width, page.width);
-      mark.style.height = percent(box.height, page.height);
-      if (glow) {
-        const coat = document.createElement("span");
-        coat.className = "pdf-mark-glow animate-glow";
-        mark.append(coat);
-      }
-      drawn.push(mark);
-    }
-  }
-  marks.replaceChildren(...drawn);
-};
 
 export function PdfReader({
   ref,
@@ -191,6 +121,7 @@ export function PdfReader({
   /* Outlives page renders and document loads: pages read it each time they draw. */
   const highlightsRef = useRef(new Map<string, Highlight>());
   const madeRef = useRef(new Set<string>());
+
   /** The selection, if it lies inside this reader's pages. */
   const ownRange = (): Range | null => {
     const range = selectedRange(document);
@@ -208,9 +139,6 @@ export function PdfReader({
     const startPage = Number(startLayer.dataset.page);
     const startOffset = offsetInLayer(startLayer, range.startContainer, range.startOffset);
     const endOffset = offsetInLayer(endLayer, range.endContainer, range.endOffset);
-    /* An anchor lies on one page. A selection running across a page break keeps the page holding more of it,
-       so a word or two at the foot of one page doesn't stand in for the sentence on the next.
-       The quote and the words around it are cut at the same place as the anchor. */
     const crosses = endLayer !== startLayer;
     const onStartPage = (texts.get(startPage) ?? "").length - startOffset;
     const keepEnd = crosses && endOffset > onStartPage;
@@ -234,7 +162,7 @@ export function PdfReader({
     };
   };
 
-  /* Showing or removing many highlights at once, as when a book opens, paints each page once on the next frame. */
+  /* Showing or removing many highlights at once paints each page once on the next frame. */
   const dirtyPagesRef = useRef(new Set<number>());
   const paintFrameRef = useRef(0);
   const repaint = (page: number) => {
@@ -257,7 +185,6 @@ export function PdfReader({
     };
   }, []);
 
-  /* Counts each move made by hand or by a link. A passage still being placed gives way to a newer move. */
   const moves = useRef(0);
   const goToAnchor = async (anchor: Anchor) => {
     const ticket = ++moves.current;
@@ -268,7 +195,6 @@ export function PdfReader({
       scroller.scrollTo({ top: slot.sheet.offsetTop, behavior: "smooth" });
       return true;
     }
-    /* A page far from the one shown hasn't drawn, so its text is read here to place the anchor within it. */
     const length = (await engineRef.current.textOf(anchor.page))?.length;
     if (ticket !== moves.current) return true;
     const layer = slot.el.querySelector(".pdf-prose, .textLayer");
@@ -288,10 +214,8 @@ export function PdfReader({
     async findPassage(anchor, text) {
       if (anchor.kind !== "pdf" || !engineRef.current.slots[anchor.page - 1]) return false;
       await goToAnchor(anchor);
-      /* A page's text is read when the page first renders, which landing on it starts. */
-      const pageText = await waitFor(() => engineRef.current.texts.get(anchor.page), TEXT_WAIT_MS);
-      /* A page that never gave up its text can't be checked; the page is there, so take it as found. */
-      return pageText === undefined || samePassage(pageText.slice(anchor.start, anchor.end), text);
+      const found = await waitFor(() => engineRef.current.texts.get(anchor.page), TEXT_WAIT_MS);
+      return found === undefined || samePassage(found.slice(anchor.start, anchor.end), text);
     },
     async goToEntry(entry) {
       moves.current += 1;
@@ -299,7 +223,8 @@ export function PdfReader({
       const slot = entry.target.kind === "pdf" ? engineRef.current.slots[entry.target.page - 1] : null;
       if (!scroller || !slot || entry.target.kind !== "pdf") return;
       scroller.scrollTop = engineRef.current.isPaged()
-        ? slot.sheet.offsetTop : Math.max(0, slot.el.offsetTop + entry.target.top * slot.el.offsetHeight - ENTRY_MARGIN);
+        ? slot.sheet.offsetTop
+        : Math.max(0, slot.el.offsetTop + entry.target.top * slot.el.offsetHeight - ENTRY_MARGIN);
     },
     turnPage(direction) {
       moves.current += 1;
@@ -318,7 +243,6 @@ export function PdfReader({
         scroller.scrollTop = Math.max(top, scroller.scrollTop - scroller.clientHeight * 0.9);
         return;
       }
-      /* A page turn lands at once, as a book page does; gliding there would slow every turn. */
       if (next) scroller.scrollTo({ top: next.sheet.offsetTop, behavior: "instant" });
     },
     seek(fraction) {
@@ -395,20 +319,23 @@ export function PdfReader({
     let paged = pagedNow();
     let { layout: prefs, pdfFont: family } = appearanceNow();
     const scans = new Map<number, string>();
-    /* The column's fitted width, and in Pages mode the pane height each page fits. */
     let width = 0;
     let height = 0;
     let baseRatio = Math.SQRT2;
     let frame = 0;
     let resizeTimer = 0;
+    let scrollIdleTimer = 0;
+    let scrolling = false;
+    let activePageNum = 1;
     let pointerDown = false;
+    let textQueue = Promise.resolve();
 
     const fitWidth = () => Math.max(160, scroller.clientWidth - 48);
 
-    const sizeSlot = (slot: Slot) => {
+    const sizeSlot = (slot: PdfSlot) => {
       const ratio = slot.ratio ?? baseRatio;
-      const target = prefs.reader ? width : pageWidth(prefs, width, height, ratio / (1 - 2 * (prefs.crop ? slot.margin ?? 0 : 0)));
-      const margin = !prefs.reader && prefs.crop ? slot.margin ?? 0 : 0;
+      const target = prefs.reader ? width : pageWidth(prefs, width, height, ratio / (1 - 2 * (prefs.crop ? (slot.margin ?? 0) : 0)));
+      const margin = !prefs.reader && prefs.crop ? (slot.margin ?? 0) : 0;
       slot.width = Math.round(target / (1 - margin * 2));
       slot.sheet.style.width = target + "px";
       slot.sheet.style.minHeight = paged ? height + "px" : "";
@@ -416,7 +343,7 @@ export function PdfReader({
       slot.el.style.height = (slot.measured ?? Math.round(slot.width * ratio)) + "px";
     };
 
-    const styleArticle = (slot: Slot, article: HTMLElement) => {
+    const styleArticle = (slot: PdfSlot, article: HTMLElement) => {
       slot.el.style.width = Math.min(prefs.width, width) + "px";
       article.style.fontSize = prefs.size + "px";
       article.style.lineHeight = String(prefs.leading);
@@ -424,11 +351,19 @@ export function PdfReader({
       article.style.setProperty("--paragraph-gap", prefs.gap + "em");
     };
 
-    const release = (slot: Slot) => {
+    const release = (slot: PdfSlot) => {
+      queue.cancel(slot);
+      if (slot.textTimer) {
+        clearTimeout(slot.textTimer);
+        slot.textTimer = 0;
+      }
       if (slot.el.hasAttribute("data-reflow")) {
         slot.previewOpen = slot.el.querySelector("details")?.open;
-        slot.measured = slot.el.offsetHeight;
-        slot.el.style.height = slot.measured + "px";
+        const measured = slot.el.offsetHeight;
+        if (measured > 0) {
+          slot.measured = measured;
+          slot.el.style.height = measured + "px";
+        }
         delete slot.el.dataset.reflow;
       }
       slot.ocr?.abort();
@@ -438,10 +373,8 @@ export function PdfReader({
       slot.task = null;
       slot.textLayer = null;
       slot.textReady = false;
-      /* pdf.js frees the page's operator list and objects once its render has stopped. */
       slot.proxy?.cleanup();
       slot.proxy = null;
-      /* A canvas's backing store can outlive the element; emptying it frees the memory now. */
       for (const canvas of slot.el.querySelectorAll("canvas")) {
         canvas.width = 0;
         canvas.height = 0;
@@ -451,7 +384,25 @@ export function PdfReader({
       delete slot.el.dataset.tone;
     };
 
-    const render = async (slot: Slot) => {
+    const currentPosition = (): PdfPosition => {
+      const top = scroller.scrollTop;
+      const slot = slotAt(slots, top + 1);
+      activePageNum = slot.page;
+      const offset = Math.min(1, Math.max(0, (top - slot.sheet.offsetTop) / Math.max(1, slot.sheet.offsetHeight)));
+      const max = scroller.scrollHeight - scroller.clientHeight;
+      return { kind: "pdf", page: slot.page, offset, fraction: max > 0 ? Math.min(1, top / max) : 0 };
+    };
+
+    const restore = (position: { page: number; offset: number }) => {
+      const slot = slots[Math.min(slots.length, Math.max(1, position.page)) - 1];
+      if (slot) {
+        scroller.scrollTop =
+          slot.sheet.offsetTop +
+          Math.min(position.offset * slot.sheet.offsetHeight, paged ? Math.max(0, slot.sheet.offsetHeight - scroller.clientHeight) : Infinity);
+      }
+    };
+
+    const render = async (slot: PdfSlot) => {
       if (!doc || slot.el.dataset.rendered) return;
       const generation = ++slot.generation;
       slot.el.dataset.rendered = "true";
@@ -461,8 +412,12 @@ export function PdfReader({
         if (generation !== slot.generation) return;
         slot.proxy = page;
         const unscaled = page.getViewport({ scale: 1 });
-        slot.ratio = unscaled.height / unscaled.width;
-        sizeSlot(slot);
+        const nextRatio = unscaled.height / unscaled.width;
+        if (slot.ratio === null || Math.abs(slot.ratio - nextRatio) > 0.002) {
+          slot.ratio = nextRatio;
+          sizeSlot(slot);
+        }
+
         // Classify first. A readable page needs only text until its source preview opens.
         const content = await page.getTextContent().catch(() => null);
         if (generation !== slot.generation) return;
@@ -478,10 +433,12 @@ export function PdfReader({
         const canvas = document.createElement("canvas");
         const draw = async (displayWidth: number) => {
           const viewport = page.getViewport({ scale: displayWidth / unscaled.width });
+          const dpr = Math.min(window.devicePixelRatio || 1, 2);
+          const desired = scan && prefs.reader ? Math.max(dpr, 1500 / viewport.width) : dpr;
           const pixelRatio = Math.min(
-            Math.max(window.devicePixelRatio || 1, scan ? 1500 / viewport.width : 1.5),
-            Math.sqrt(9000000 / (viewport.width * viewport.height)),
-            8192 / Math.max(viewport.width, viewport.height),
+            desired,
+            Math.sqrt(MAX_CANVAS_PIXELS / Math.max(1, viewport.width * viewport.height)),
+            4096 / Math.max(1, viewport.width, viewport.height),
           );
           canvas.width = Math.floor(viewport.width * pixelRatio);
           canvas.height = Math.floor(viewport.height * pixelRatio);
@@ -489,16 +446,21 @@ export function PdfReader({
           await slot.task.promise;
           if (generation === slot.generation) slot.el.dataset.tone = toneOf(canvas);
         };
+
         if (!blocks) {
           slot.el.replaceChildren(canvas, marks);
           await draw(slot.width);
           if (generation !== slot.generation) return;
         }
         if (!prefs.reader && prefs.crop && slot.margin === undefined) {
-          const position = currentPosition();
-          slot.margin = pageMargin(canvas);
-          sizeSlot(slot);
-          if (slot.page <= position.page) restore(position);
+          const nextMargin = pageMargin(canvas);
+          slot.margin = nextMargin;
+          if (nextMargin > 0.02) {
+            const adjust = !scrolling && slot.page <= activePageNum;
+            const position = adjust ? currentPosition() : null;
+            sizeSlot(slot);
+            if (position) restore(position);
+          }
         }
         if (prefs.reader && scan && !recognized) {
           slot.ocr = new AbortController();
@@ -513,73 +475,48 @@ export function PdfReader({
             texts.set(slot.page, text);
             blocks = [{ text, kind: "body" }];
             label.remove();
-          } else label.textContent = "No text recognized · Original page";
-        }
-        if (blocks) {
-          const before = currentPosition();
-          const article = document.createElement("article");
-          article.className = "pdf-prose font-reading text-prose";
-          article.dataset.page = String(slot.page);
-          for (const block of blocks) {
-            const row = document.createElement(block.kind === "heading" || block.kind === "title" ? "h2" : "p");
-            row.className = block.kind;
-            // Soft hyphen + zero-width space occupy the same two offsets as hyphen + newline.
-            row.textContent = block.text.replace(/(\w)[-‐]\n(?=[a-z])/g, "$1\u00ad\u200b");
-            if (block.cells) {
-              row.replaceChildren(...block.cells.map(text => {
-                const cell = document.createElement("span");
-                cell.textContent = text;
-                return cell;
-              }));
-              row.classList.add("cells");
-            }
-            article.append(row);
+          } else {
+            label.textContent = "No text recognized · Original page";
           }
-          const details = document.createElement("details");
-          const summary = document.createElement("summary");
-          summary.className = "cursor-pointer py-2 text-label text-page-dim";
-          summary.textContent = (scan ? "Recognized text · Verify against " : "Original · ") + "page " + slot.page;
-          details.append(summary);
-          // Reserve the final aspect ratio before painting. Never mount an original-size
-          // canvas over the text while scrolling back to a previously released page.
-          const preview = document.createElement("div");
-          preview.style.aspectRatio = String(unscaled.width / unscaled.height);
-          details.append(preview);
-          // Show source diagrams, tables and formulae alongside the transcript.
-          details.open = slot.previewOpen ?? (!scan && /(?:^|\n)\s*(?:Figure|Fig\.|Table)\s*\d|[∑∫√∏≈≠≤≥]/iu.test(source));
-          details.ontoggle = () => {
-            if (generation !== slot.generation) return;
-            slot.previewOpen = details.open;
-            paintPage(slot, highlightsRef.current, madeRef.current);
-            if (!details.open || preview.childElementCount) return;
-            preview.append(canvas);
-            if (!slot.task) {
-              void draw(Math.min(prefs.width, width)).catch(() => {
-                if (generation !== slot.generation) return;
-                slot.task = null;
-                preview.replaceChildren();
-                summary.textContent = "Preview unavailable · Reopen to retry";
-              });
-            }
-          };
+        }
+
+        if (blocks) {
+          const adjust = !scrolling && slot.page <= activePageNum && scroller.scrollTop > 0;
+          const before = adjust ? currentPosition() : null;
+          const { article, details } = buildReflowContent({
+            slot,
+            blocks,
+            scan,
+            aspectRatio: unscaled.width / unscaled.height,
+            generation,
+            canvas,
+            drawPreview: () => draw(Math.min(prefs.width, width)),
+            onToggle: () => paintPage(slot, highlightsRef.current, madeRef.current),
+          });
           slot.el.dataset.reflow = "";
           styleArticle(slot, article);
           slot.el.style.height = "auto";
           slot.el.replaceChildren(marks, details, article);
-          if (before.page >= slot.page && scroller.scrollTop > 0) restore(before);
-        } else {
-          if ((prefs.reader && !scan) || (!prefs.reader && scan)) {
-            const label = document.createElement("span");
-            label.className = "pdf-status";
-            label.textContent = scan ? "Scanned page · Choose Aa → Reader to recognize text" : "Original layout · page " + slot.page;
-            slot.el.append(label);
-          }
-          if (!content) return;
+          if (before) restore(before);
+          slot.textReady = true;
+          paintPage(slot, highlightsRef.current, madeRef.current);
+          return;
+        }
+
+        if ((prefs.reader && !scan) || (!prefs.reader && scan)) {
+          const label = document.createElement("span");
+          label.className = "pdf-status";
+          label.textContent = scan ? "Scanned page · Choose Aa → Reader to recognize text" : "Original layout · page " + slot.page;
+          slot.el.append(label);
+        }
+        if (!content) return;
+
+        const mountTextLayer = async () => {
+          if (generation !== slot.generation) return;
           const layer = document.createElement("div");
           layer.className = "textLayer";
           layer.dataset.page = String(slot.page);
           slot.el.append(layer);
-          // Margin trimming enlarged the canvas. Match the text layer to its final size.
           const finalViewport = page.getViewport({ scale: slot.width / unscaled.width });
           slot.el.style.setProperty("--total-scale-factor", String(finalViewport.scale));
           slot.textLayer = new pdfjs.TextLayer({ textContentSource: content, container: layer, viewport: finalViewport });
@@ -588,9 +525,34 @@ export function PdfReader({
           const endOfContent = document.createElement("div");
           endOfContent.className = "endOfContent";
           layer.append(endOfContent);
+          slot.textReady = true;
+          paintPage(slot, highlightsRef.current, madeRef.current);
+        };
+
+        // Building hundreds of TextLayer spans causes heavy style recalc + layout on the main thread.
+        // Defer & stagger TextLayer mounts until scroll settles so rapid scrolling builds zero throwaway spans.
+        const scheduleText = () => {
+          if (generation !== slot.generation) return;
+          if (scrolling) {
+            slot.textTimer = window.setTimeout(scheduleText, TEXT_LAYER_IDLE_MS);
+            return;
+          }
+          textQueue = textQueue.then(async () => {
+            if (generation !== slot.generation || scrolling) {
+              if (generation === slot.generation) slot.textTimer = window.setTimeout(scheduleText, TEXT_LAYER_IDLE_MS);
+              return;
+            }
+            await mountTextLayer().catch((error) => {
+              if (!isCancelled(error) && generation === slot.generation) delete slot.el.dataset.rendered;
+            });
+            await new Promise((r) => setTimeout(r, TEXT_LAYER_STAGGER_MS));
+          });
+        };
+        if (scrolling) {
+          slot.textTimer = window.setTimeout(scheduleText, TEXT_LAYER_IDLE_MS);
+        } else {
+          await mountTextLayer();
         }
-        slot.textReady = true;
-        paintPage(slot, highlightsRef.current, madeRef.current);
       } catch (error) {
         if (generation === slot.generation && !isCancelled(error)) {
           delete slot.el.dataset.rendered;
@@ -598,26 +560,16 @@ export function PdfReader({
           retry.className = "pdf-status";
           retry.style.pointerEvents = "auto";
           retry.textContent = "Page " + slot.page + " could not fully load · Retry";
-          retry.onclick = () => { release(slot); void render(slot); };
+          retry.onclick = () => {
+            release(slot);
+            queue.enqueue(slot);
+          };
           slot.el.append(retry);
         }
       }
     };
 
-    /* Scroll mode reads the page at the top edge; Pages mode reads the page filling the screen. */
-    const currentPosition = (): PdfPosition => {
-      const top = scroller.scrollTop;
-      const slot = slotAt(slots, top + 1);
-      const offset = Math.min(1, Math.max(0, (top - slot.sheet.offsetTop) / Math.max(1, slot.sheet.offsetHeight)));
-      const max = scroller.scrollHeight - scroller.clientHeight;
-      return { kind: "pdf", page: slot.page, offset, fraction: max > 0 ? Math.min(1, top / max) : 0 };
-    };
-
-    const restore = (position: { page: number; offset: number }) => {
-      const slot = slots[Math.min(slots.length, Math.max(1, position.page)) - 1];
-      if (slot) scroller.scrollTop = slot.sheet.offsetTop + Math.min(position.offset * slot.sheet.offsetHeight,
-        paged ? Math.max(0, slot.sheet.offsetHeight - scroller.clientHeight) : Infinity);
-    };
+    const queue = createPdfRenderQueue(() => (scrolling ? 1 : MAX_CONCURRENT_RENDERS), () => activePageNum, render);
 
     const observeAll = () => {
       observer?.disconnect();
@@ -625,7 +577,7 @@ export function PdfReader({
         (entries) => {
           for (const entry of entries) {
             const slot = slots[Number((entry.target as HTMLElement).dataset.page) - 1];
-            if (entry.isIntersecting) void render(slot);
+            if (entry.isIntersecting) queue.enqueue(slot);
             else release(slot);
           }
         },
@@ -634,7 +586,6 @@ export function PdfReader({
       for (const slot of slots) observer.observe(slot.el);
     };
 
-    /* Sizes every page for the pane and the mode, keeping the same page in view. The position is read before anything moves. */
     const relayout = (nextPaged = paged, nextPrefs = prefs, nextFamily = family) => {
       const nextWidth = fitWidth();
       const nextHeight = scroller.clientHeight;
@@ -649,14 +600,16 @@ export function PdfReader({
       const position = currentPosition();
       const page = slots[position.page - 1];
       const edge = scroller.getBoundingClientRect().top;
-      const paragraph = restyle && position.offset > 0
-        ? Array.from(page.el.querySelectorAll<HTMLElement>(".pdf-prose > *")).find(row => row.getBoundingClientRect().bottom > edge)
-        : null;
+      const paragraph =
+        restyle && position.offset > 0
+          ? Array.from(page.el.querySelectorAll<HTMLElement>(".pdf-prose > *")).find((row) => row.getBoundingClientRect().bottom > edge)
+          : null;
       const previousTop = paragraph?.getBoundingClientRect().top;
       paged = nextPaged;
       width = nextWidth;
       height = nextHeight;
       scroller.toggleAttribute("data-paged", paged);
+      if (!restyle) queue.clear();
       for (const slot of slots) {
         if (restyle) {
           const article = slot.el.querySelector<HTMLElement>(".pdf-prose");
@@ -674,6 +627,7 @@ export function PdfReader({
       else restore(position);
       if (!restyle) observeAll();
     };
+
     engine.isPaged = () => paged;
     engine.setPaged = relayout;
     engine.textOf = async (page) => {
@@ -692,21 +646,22 @@ export function PdfReader({
       }
     };
 
-    /* The last position sent, so scrolling within a page sends a few updates rather than one a frame. */
     let sent: { position: PdfPosition; chapter: OutlineEntry | null; at: number } | null = null;
     let restTimer = 0;
     const sendPosition = (resting: boolean) => {
       if (!slots.length) return;
-      const position = currentPosition();
-      /* Pages mode shows the whole page, so its chapter is the one in effect at the page's middle. */
-      const chapter = chapterAt(engine.outline, position.page, paged && !prefs.reader ? 0.5 : position.offset);
       const now = performance.now();
+      if (!resting && sent && now - sent.at < POSITION_THROTTLE_MS) return;
+      const position = currentPosition();
+      const chapter = chapterAt(engine.outline, position.page, paged && !prefs.reader ? 0.5 : position.offset);
       const last = sent?.position;
-      const turned = !sent || last?.page !== position.page || sent.chapter !== chapter;
-      const moved = !!last && Math.abs(position.offset - last.offset) > POSITION_STEP;
-      const due = !!sent && now - sent.at >= POSITION_THROTTLE_MS;
-      const changed = !last || last.page !== position.page || last.offset !== position.offset || last.fraction !== position.fraction;
-      if (!turned && !(moved && due) && !(resting && changed)) return;
+      const changed =
+        !last ||
+        last.page !== position.page ||
+        sent?.chapter !== chapter ||
+        Math.abs(position.offset - last.offset) > POSITION_STEP ||
+        (resting && (last.offset !== position.offset || last.fraction !== position.fraction));
+      if (!changed) return;
       sent = { position, chapter, at: now };
       emitPosition(position, {
         chapter,
@@ -717,14 +672,20 @@ export function PdfReader({
     };
 
     const onScroll = () => {
-      cancelAnimationFrame(frame);
+      scrolling = true;
+      clearTimeout(scrollIdleTimer);
+      scrollIdleTimer = window.setTimeout(() => {
+        scrolling = false;
+        queue.pump();
+      }, TEXT_LAYER_IDLE_MS);
+      clearTimeout(restTimer);
+      restTimer = window.setTimeout(() => sendPosition(true), POSITION_THROTTLE_MS);
+      if (frame) return;
       frame = requestAnimationFrame(() => {
+        frame = 0;
         if (!slots.length) return;
-        emitSelectionRect();
+        if (ownRange()) emitSelectionRect();
         sendPosition(false);
-        /* Once scrolling stops, the exact resting position is sent. */
-        clearTimeout(restTimer);
-        restTimer = window.setTimeout(() => sendPosition(true), POSITION_THROTTLE_MS);
       });
     };
 
@@ -744,7 +705,6 @@ export function PdfReader({
     const onKeyUp = (event: KeyboardEvent) => {
       if (event.shiftKey || event.key === "Shift") emitSelectionRect();
     };
-    /* Highlight boxes sit under the text layer, so a click on one lands on text; match it by position. */
     const onClick = (event: MouseEvent) => {
       if (ownRange()) return;
       const page = (event.target as Element).closest(".pdf-page");
@@ -789,7 +749,7 @@ export function PdfReader({
         el.className = "pdf-page";
         el.dataset.page = String(page);
         sheet.append(el);
-        const slot: Slot = { page, sheet, el, ratio: null, width, generation: 0, proxy: null, task: null, textLayer: null, textReady: false };
+        const slot: PdfSlot = { page, sheet, el, ratio: null, width, generation: 0, proxy: null, task: null, textLayer: null, textReady: false };
         sizeSlot(slot);
         slots.push(slot);
       }
@@ -808,16 +768,18 @@ export function PdfReader({
       engine.outline = await readOutline(doc).catch(() => []);
       if (disposed) return;
       emitReady({ title: usableTitle(info?.Title), author, toc: engine.outline });
-      onScroll();
+      sendPosition(true);
     })().catch((error: unknown) => {
       if (!disposed) emitError(openFailure("pdf", error));
     });
 
     return () => {
       disposed = true;
+      queue.dispose();
       cancelAnimationFrame(frame);
       clearTimeout(restTimer);
       clearTimeout(resizeTimer);
+      clearTimeout(scrollIdleTimer);
       observer?.disconnect();
       resizer?.disconnect();
       for (const slot of slots) release(slot);

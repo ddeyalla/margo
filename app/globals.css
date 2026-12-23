@@ -445,6 +445,7 @@
   border-radius: 4px;
   box-shadow: var(--shadow-chip);
   overflow: hidden;
+  contain: layout style paint;
 
   > canvas {
     position: absolute;
@@ -619,21 +620,6 @@
   overflow-x: auto;
   overflow-y: hidden;
   padding: 2px 0;
-}
-
-/* Apple's continuous corners: curvature eases in from the straight edge instead of jumping onto a circular arc.
-   Every radius gets them; Chromium 139+ (and so Electron) draws them, other browsers keep the plain radius.
-   Capsules and circles (rounded-full) stay true semicircles, as Apple's do. */
-@layer base {
-  * {
-    corner-shape: squircle;
-  }
-}
-
-@layer utilities {
-  .rounded-full {
-    corner-shape: round;
-  }
 }
 
 /* The whiteboard has no shape library: Excalidraw's library browses a website, and boards stay local. */

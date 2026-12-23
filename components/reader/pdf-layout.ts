@@ -20,14 +20,18 @@ export function marginOf(pixels: Uint8ClampedArray, width: number, height: numbe
   return ink ? Math.max(0, margin / width - 0.018) : 0;
 }
 
+/* One small software-backed canvas reused across pages to avoid 2MB GPU->CPU readbacks on scroll. */
+let marginSampler: CanvasRenderingContext2D | null = null;
+
 export function pageMargin(canvas: HTMLCanvasElement) {
-  const sample = document.createElement("canvas");
-  sample.width = 512;
-  sample.height = Math.max(1, Math.min(1024, Math.round((512 * canvas.height) / canvas.width)));
-  const ctx = sample.getContext("2d");
-  if (!ctx) return 0;
-  ctx.drawImage(canvas, 0, 0, sample.width, sample.height);
-  return marginOf(ctx.getImageData(0, 0, sample.width, sample.height).data, sample.width, sample.height);
+  marginSampler ??= document.createElement("canvas").getContext("2d", { willReadFrequently: true });
+  if (!marginSampler || !canvas.width || !canvas.height) return 0;
+  const width = 96;
+  const height = Math.max(1, Math.min(192, Math.round((width * canvas.height) / canvas.width)));
+  marginSampler.canvas.width = width;
+  marginSampler.canvas.height = height;
+  marginSampler.drawImage(canvas, 0, 0, width, height);
+  return marginOf(marginSampler.getImageData(0, 0, width, height).data, width, height);
 }
 
 type Line = { text: string; x: number; y: number; size: number; end: number; gaps: number[] };

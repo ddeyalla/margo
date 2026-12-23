@@ -1,14 +1,7 @@
 "use client";
 
-import type { Element as HastElement } from "hast";
 import {
-  Children,
-  Fragment,
-  createContext,
-  isValidElement,
-  memo,
   useCallback,
-  useContext,
   useEffect,
   useImperativeHandle,
   useLayoutEffect,
@@ -16,34 +9,17 @@ import {
   useRef,
   useState,
   type CSSProperties,
-  type ElementType,
-  type JSX,
   type MouseEvent as ReactMouseEvent,
-  type ReactElement,
-  type ReactNode,
 } from "react";
 import { useRouter } from "next/navigation";
-import clsx from "clsx";
 import { ExternalLink } from "lucide-react";
-import ReactMarkdown, { type Components, type ExtraProps, type Options } from "react-markdown";
-import remarkGfm from "remark-gfm";
-import remarkMath from "remark-math";
 import { CitationCard, type CitationPeek } from "@/components/book/CitationCard";
 import type { GlanceAsk } from "@/components/book/GlanceCard";
-import { Diagram } from "@/components/chat/Diagram";
-import { enhancers, needsEnhancers, type Enhancers } from "@/components/chat/markdownEnhancers";
 import { bookHref } from "@/components/search/arrival";
 import { useStableCallback } from "@/components/ui/store";
 import { normalizeText, trimAfter, trimBefore } from "@/lib/shared/context";
-import {
-  findGlanceSpans,
-  linkifyCitations,
-  splitMarkdownBlocks,
-  type MarkdownBlock,
-  type ParsedMarkdownResource,
-  type ResourceCitation,
-} from "@/lib/shared/markdown-resource";
-import { citedNumber, samePassage } from "@/lib/shared/quotes";
+import type { MarkdownBlock, ParsedMarkdownResource, ResourceCitation } from "@/lib/shared/markdown-resource";
+import { samePassage } from "@/lib/shared/quotes";
 import { countWords, minutesLeft } from "@/lib/shared/reading-time";
 import { tailExcerpt } from "@/lib/shared/resume";
 import type { Anchor, Highlight, Position, ReadingFont, SelectionContext } from "@/lib/shared/types";
@@ -52,8 +28,22 @@ import { openFailure } from "./errors";
 import { defaults } from "./profile";
 import { cssFamily } from "./fonts";
 import { glanceAt, sentenceAround } from "./glance";
-import { mergeLineBoxes, unionBox, type Box } from "./rects";
-import type { Glimpse, ReaderPlace, ReaderProps, SelectionRect, TocEntry } from "./types";
+import { attachGlanceHover, hasDocumentSelection } from "./glance-hover";
+import {
+  EMPTY_HIGHLIGHTS,
+  InlineEnvContext,
+  MarkdownBlockItem,
+  charOffsetIn,
+  elementRect,
+  findCachedGlance,
+  rangeInBlock,
+  useReaderPlugins,
+  type ReaderInlineEnv,
+} from "./markdown-prose";
+import { unionBox } from "./rects";
+import type { Glimpse, ReaderPlace, ReaderProps, TocEntry } from "./types";
+
+export { DraftProse } from "./markdown-prose";
 
 interface ClientResourcePayload {
   parsed: ParsedMarkdownResource;
@@ -68,359 +58,23 @@ export interface MarkdownReaderProps extends ReaderProps {
   glanceMode?: boolean;
 }
 
-const remarkPlugins: Options["remarkPlugins"] = [remarkGfm, [remarkMath, { singleDollarTextMath: false }]];
-const plainRehype: Options["rehypePlugins"] = [];
+/** Scroll position updates between block changes are throttled; resting position is always sent. */
+const POSITION_THROTTLE_MS = 200;
+const POSITION_STEP = 0.005;
 
-const preClass =
-  "my-4 overflow-x-auto rounded-md bg-ink/70 px-3.5 py-3 font-mono text-code text-fog [&_code]:bg-transparent [&_code]:p-0 [&_code]:text-fog";
-
-const fenceSource = (node: HastElement | undefined, language: string): string | null => {
-  const code = node?.children[0];
-  if (code?.type !== "element" || code.tagName !== "code") return null;
-  const classes = code.properties.className;
-  if (!Array.isArray(classes) || !classes.some((name) => typeof name === "string" && name.toLowerCase() === `language-${language}`)) {
-    return null;
+/** Binary search over mounted `[data-md-block]` elements by offsetTop for the block at `readingY` (scrollTop + margin). */
+function blockIndexAt(nodes: readonly { idx: number; el: HTMLElement }[], readingY: number): number {
+  if (!nodes.length) return 0;
+  let low = 0;
+  let high = nodes.length - 1;
+  while (low < high) {
+    const mid = (low + high) >> 1;
+    const node = nodes[mid]!;
+    if (node.el.offsetTop + node.el.offsetHeight < readingY) low = mid + 1;
+    else high = mid;
   }
-  return code.children
-    .map((child) => (child.type === "text" ? child.value : ""))
-    .join("")
-    .replace(/\n$/, "");
-};
-
-const NON_GLANCE_TAGS = new Set(["code", "pre", "a", "button", "script", "style", "svg", "math"]);
-
-/** Wraps pre-generated Glance terms inside prose children with a subtle dotted underline. */
-function decorateGlanceNodes(children: ReactNode, terms: readonly string[]): ReactNode {
-  if (!terms.length) return children;
-  return Children.map(children, (child, index) => {
-    if (typeof child === "string") {
-      const spans = findGlanceSpans(child, terms);
-      if (!spans.length) return child;
-      const pieces: ReactNode[] = [];
-      let cursor = 0;
-      for (const span of spans) {
-        if (span.start > cursor) pieces.push(child.slice(cursor, span.start));
-        pieces.push(
-          <span
-            key={`g-${index}-${span.start}`}
-            data-glance-term={span.term}
-            className="underline decoration-dotted decoration-line-strong underline-offset-4"
-          >
-            {child.slice(span.start, span.end)}
-          </span>,
-        );
-        cursor = span.end;
-      }
-      if (cursor < child.length) pieces.push(child.slice(cursor));
-      return <Fragment key={`gf-${index}`}>{pieces}</Fragment>;
-    }
-    if (isValidElement(child)) {
-      const element = child as ReactElement<{ children?: ReactNode; "data-glance-term"?: string; "data-citation-number"?: number }>;
-      if (
-        (typeof element.type === "string" && NON_GLANCE_TAGS.has(element.type)) ||
-        element.props["data-glance-term"] !== undefined ||
-        element.props["data-citation-number"] !== undefined
-      ) {
-        return child;
-      }
-      if (element.props.children !== undefined) {
-        return {
-          ...element,
-          props: {
-            ...element.props,
-            children: decorateGlanceNodes(element.props.children, terms),
-          },
-        };
-      }
-    }
-    return child;
-  });
+  return nodes[low]!.idx;
 }
-
-/** Resolves a pre-generated glance string from `data/glances/<bookId>.json` when unambiguous. */
-function findCachedGlance(glances: Record<string, string>, term: string): string | null {
-  const key = term.trim().toLowerCase();
-  if (!key) return null;
-  if (typeof glances[key] === "string" && glances[key].trim()) return glances[key];
-  const prefix = `${key}\t`;
-  const matches: string[] = [];
-  for (const [entryKey, value] of Object.entries(glances)) {
-    if (entryKey.startsWith(prefix) && value.trim()) matches.push(value);
-  }
-  return matches.length === 1 ? matches[0]! : null;
-}
-
-const elementRect = (el: Element): SelectionRect => {
-  const box = el.getBoundingClientRect();
-  return { top: box.top, left: box.left, width: box.width, height: box.height };
-};
-
-/** Character offset of `(node, offset)` inside `root.textContent`. */
-function charOffsetIn(root: Node, targetNode: Node, targetOffset: number): number {
-  const doc = root.ownerDocument ?? document;
-  const range = doc.createRange();
-  range.selectNodeContents(root);
-  range.setEnd(targetNode, targetOffset);
-  return range.toString().length;
-}
-
-/** Builds a DOM Range covering character offsets `[start, end]` inside `root`'s text nodes. */
-function rangeInBlock(root: HTMLElement, start: number, end: number): Range | null {
-  const doc = root.ownerDocument;
-  const walker = doc.createTreeWalker(root, NodeFilter.SHOW_TEXT);
-  let at = 0;
-  let startPos: { node: Text; offset: number } | null = null;
-  let endPos: { node: Text; offset: number } | null = null;
-  let lastText: Text | null = null;
-
-  for (let current = walker.nextNode() as Text | null; current; current = walker.nextNode() as Text | null) {
-    const len = current.data.length;
-    lastText = current;
-    if (!startPos && start <= at + len) {
-      startPos = { node: current, offset: Math.max(0, start - at) };
-    }
-    if (startPos && end <= at + len) {
-      endPos = { node: current, offset: Math.max(0, end - at) };
-      break;
-    }
-    at += len;
-  }
-
-  if (!startPos && lastText) startPos = { node: lastText, offset: lastText.data.length };
-  if (!endPos && lastText) endPos = { node: lastText, offset: lastText.data.length };
-  if (!startPos || !endPos) return null;
-
-  const range = doc.createRange();
-  range.setStart(startPos.node, startPos.offset);
-  range.setEnd(endPos.node, endPos.offset);
-  return range;
-}
-
-interface ReaderInlineEnv {
-  glanceTerms: readonly string[];
-  citationsByNumber: ReadonlyMap<number, ResourceCitation>;
-  onCitationHover(citation: ResourceCitation, el: HTMLElement, ctrlKey: boolean, altKey: boolean): void;
-  onCitationLeave(citationNumber: number): void;
-  onCitationClick(citation: ResourceCitation): void;
-}
-
-const InlineEnvContext = createContext<ReaderInlineEnv>({
-  glanceTerms: [],
-  citationsByNumber: new Map(),
-  onCitationHover: () => undefined,
-  onCitationLeave: () => undefined,
-  onCitationClick: () => undefined,
-});
-
-const proseComponent = <T extends keyof JSX.IntrinsicElements>(tag: T, className: string) =>
-  function ProseTag({ node, children, ...props }: JSX.IntrinsicElements[T] & ExtraProps) {
-    void node;
-    const { glanceTerms } = useContext(InlineEnvContext);
-    const Tag = tag as ElementType;
-    return (
-      <Tag {...props} className={className}>
-        {decorateGlanceNodes(children, glanceTerms)}
-      </Tag>
-    );
-  };
-
-const plainComponent = <T extends keyof JSX.IntrinsicElements>(tag: T, className: string) =>
-  function PlainTag({ node, ...props }: JSX.IntrinsicElements[T] & ExtraProps) {
-    void node;
-    const Tag = tag as ElementType;
-    return <Tag {...props} className={className} />;
-  };
-
-function BlockPre({ node, ...props }: JSX.IntrinsicElements["pre"] & ExtraProps) {
-  const mermaid = fenceSource(node, "mermaid");
-  if (mermaid !== null) return <Diagram source={mermaid} codeClass={preClass} />;
-  return <pre {...props} className={preClass} />;
-}
-
-function BlockLink({ node, href, children, ...props }: JSX.IntrinsicElements["a"] & ExtraProps) {
-  void node;
-  const { citationsByNumber, onCitationHover, onCitationLeave, onCitationClick } = useContext(InlineEnvContext);
-  const num = citedNumber(href);
-  const citation = num !== null ? citationsByNumber.get(num) : undefined;
-  if (num !== null && citation) {
-    return (
-      <button
-        type="button"
-        data-citation-number={num}
-        aria-label={`Citation ${num}: ${citation.title}`}
-        onMouseEnter={(e: ReactMouseEvent<HTMLButtonElement>) =>
-          onCitationHover(citation, e.currentTarget, e.ctrlKey, e.altKey)
-        }
-        onMouseMove={(e: ReactMouseEvent<HTMLButtonElement>) =>
-          onCitationHover(citation, e.currentTarget, e.ctrlKey, e.altKey)
-        }
-        onMouseLeave={() => onCitationLeave(num)}
-        onClick={(e: ReactMouseEvent<HTMLButtonElement>) => {
-          e.preventDefault();
-          e.stopPropagation();
-          onCitationClick(citation);
-        }}
-        className="mx-0.5 inline-flex translate-y-[-1px] cursor-pointer items-center rounded-xs bg-tint-strong px-1.5 py-0.5 font-mono text-[11px] leading-none font-medium text-fog transition-colors hover:bg-panel-hover hover:text-paper focus-visible:outline-2 focus-visible:outline-accent"
-      >
-        [{children}]
-      </button>
-    );
-  }
-  return (
-    <a
-      {...props}
-      href={href}
-      target="_blank"
-      rel="noreferrer noopener"
-      className="text-paper underline decoration-page-dim underline-offset-3 transition-colors hover:decoration-paper"
-    >
-      {children}
-    </a>
-  );
-}
-
-/* Module-level component map so React never unmounts prose or citation badges across re-renders. */
-const BLOCK_COMPONENTS: Components = {
-  p: proseComponent("p", "my-3.5 first:mt-0 last:mb-0 leading-[1.75]"),
-  h1: plainComponent("h1", "mb-3 mt-8 font-sans text-display font-bold text-paper first:mt-0"),
-  h2: plainComponent("h2", "mb-2.5 mt-7 font-sans text-headline font-semibold text-paper first:mt-0"),
-  h3: plainComponent("h3", "mb-2 mt-6 font-sans text-title font-semibold text-paper first:mt-0"),
-  h4: plainComponent("h4", "mb-1.5 mt-5 font-sans text-callout font-semibold text-paper first:mt-0"),
-  ul: plainComponent("ul", "my-3.5 list-disc space-y-1.5 pl-6 marker:text-page-dim"),
-  ol: plainComponent("ol", "my-3.5 list-decimal space-y-1.5 pl-6 marker:text-page-dim"),
-  li: proseComponent("li", "pl-0.5 leading-[1.7]"),
-  blockquote: proseComponent("blockquote", "my-4 border-l-2 border-line-strong pl-4 italic text-prose/90"),
-  strong: plainComponent("strong", "font-semibold text-paper"),
-  hr: plainComponent("hr", "my-6 border-line"),
-  code: plainComponent("code", "rounded-xs bg-tint px-1.5 py-0.5 font-mono text-code text-paper"),
-  table: plainComponent("table", "my-4 block w-full overflow-x-auto border-collapse font-sans text-body"),
-  th: plainComponent("th", "border-b border-line-strong px-3 py-2 text-left font-semibold text-paper"),
-  td: proseComponent("td", "border-b border-line px-3 py-2 align-top"),
-  pre: BlockPre,
-  a: BlockLink,
-};
-
-/** Upgrade math and syntax highlighting lazily when the text uses them. */
-function useReaderPlugins(body: string) {
-  const [loaded, setLoaded] = useState<Enhancers | null>(() => enhancers.current());
-  const needed = needsEnhancers(body);
-  useEffect(() => {
-    if (!needed || loaded) return;
-    let active = true;
-    void enhancers.load().then((next) => {
-      if (active && next) setLoaded(next);
-    });
-    return () => {
-      active = false;
-    };
-  }, [needed, loaded]);
-  return needed && loaded ? loaded.rehypePlugins : plainRehype;
-}
-
-// Keep draft references readable without opening links or loading remote content.
-const DRAFT_COMPONENTS: Components = {
-  ...BLOCK_COMPONENTS,
-  a: ({ children }) => <>{children}</>,
-  img: ({ alt }) => <>{alt}</>,
-  pre: plainComponent("pre", preClass),
-};
-
-/** Draft block positions are for the handoff to the published reader only. */
-export const DraftProse = memo(function DraftProse({ body, firstBlock }: { body: string; firstBlock: number }) {
-  const { blocks } = useMemo(() => splitMarkdownBlocks(body), [body]);
-  const plugins = useReaderPlugins(body);
-  return blocks.map((block) => (
-    <div key={block.index} data-draft-block={firstBlock + block.index} className="my-3.5">
-      <ReactMarkdown skipHtml remarkPlugins={remarkPlugins} rehypePlugins={plugins} components={DRAFT_COMPONENTS}>
-        {block.raw}
-      </ReactMarkdown>
-    </div>
-  ));
-});
-
-interface BlockHighlightBox {
-  id: string;
-  made: boolean;
-  boxes: Box[];
-}
-
-const EMPTY_BOXES: readonly BlockHighlightBox[] = [];
-const EMPTY_HIGHLIGHTS: readonly { highlight: Highlight; made: boolean }[] = [];
-
-const MarkdownBlockItem = memo(function MarkdownBlockItem({
-  block,
-  knownCitations,
-  rehypePlugins,
-  highlights,
-  layoutTick,
-}: {
-  block: MarkdownBlock;
-  knownCitations: ReadonlySet<number>;
-  rehypePlugins: Options["rehypePlugins"];
-  highlights: readonly { highlight: Highlight; made: boolean }[];
-  layoutTick: number;
-}) {
-  const contentRef = useRef<HTMLDivElement>(null);
-  const [measured, setMeasured] = useState<readonly BlockHighlightBox[]>(EMPTY_BOXES);
-
-  const source = useMemo(() => linkifyCitations(block.raw, knownCitations), [block.raw, knownCitations]);
-
-  useLayoutEffect(() => {
-    const el = contentRef.current;
-    if (!el || !highlights.length) return;
-    const base = el.getBoundingClientRect();
-    const next: BlockHighlightBox[] = [];
-    for (const { highlight, made } of highlights) {
-      if (highlight.anchor.kind !== "md") continue;
-      const range = rangeInBlock(el, highlight.anchor.start, highlight.anchor.end);
-      const boxes = range
-        ? mergeLineBoxes(
-            Array.from(range.getClientRects()).map((r) => ({
-              left: r.left - base.left,
-              top: r.top - base.top,
-              width: r.width,
-              height: r.height,
-            })),
-          )
-        : [];
-      next.push({ id: highlight.id, made, boxes });
-    }
-    setMeasured(next);
-  }, [highlights, layoutTick, source, rehypePlugins]);
-
-  const painted = highlights.length > 0 ? measured : EMPTY_BOXES;
-
-  return (
-    <div data-md-block={block.index} data-md-heading={block.heading ?? undefined} className="relative">
-      {painted.length > 0 ? (
-        <div aria-hidden data-block-highlights className="pointer-events-none absolute inset-0">
-          {painted.map((item) =>
-            item.boxes.length > 0 ? (
-              item.boxes.map((box, idx) => (
-                <span
-                  key={`${item.id}-${idx}`}
-                  data-highlight-id={item.id}
-                  style={{ left: box.left, top: box.top, width: box.width, height: box.height }}
-                  className={clsx(
-                    "absolute rounded-[3px] bg-highlight transition-opacity",
-                    item.made && "ring-1 ring-highlight-strong/50",
-                  )}
-                />
-              ))
-            ) : (
-              <span key={item.id} data-highlight-id={item.id} className="hidden" />
-            ),
-          )}
-        </div>
-      ) : null}
-      <div ref={contentRef} data-md-content>
-        <ReactMarkdown remarkPlugins={remarkPlugins} rehypePlugins={rehypePlugins} components={BLOCK_COMPONENTS}>
-          {source}
-        </ReactMarkdown>
-      </div>
-    </div>
-  );
-});
 
 export function MarkdownReader({
   ref,
@@ -441,6 +95,7 @@ export function MarkdownReader({
   const router = useRouter();
   const scrollerRef = useRef<HTMLDivElement>(null);
   const articleRef = useRef<HTMLElement>(null);
+  const blockNodesRef = useRef<{ idx: number; el: HTMLElement }[]>([]);
 
   const [loadedResource, setLoadedResource] = useState<{ bookId: string; data: ClientResourcePayload } | null>(null);
   const payload = loadedResource?.bookId === bookId ? loadedResource.data : null;
@@ -450,11 +105,18 @@ export function MarkdownReader({
   const [layoutTick, setLayoutTick] = useState(0);
   const [activePeek, setActivePeek] = useState<{ bookId: string; peek: CitationPeek } | null>(null);
   const citationPeek = activePeek?.bookId === bookId ? activePeek.peek : null;
+  const activePeekRef = useRef(activePeek);
+  useLayoutEffect(() => {
+    activePeekRef.current = activePeek;
+  }, [activePeek]);
 
   const hoveredBadgeRef = useRef<{ citation: ResourceCitation; el: HTMLElement } | null>(null);
   const overCardRef = useRef(false);
   const closeCardTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const restoredForBookRef = useRef<string | null>(null);
+  const scrollFrameRef = useRef(0);
+  const restTimerRef = useRef(0);
+  const lastSentRef = useRef<{ block: number; fraction: number; at: number } | null>(null);
 
   const emitReady = useStableCallback(onReady);
   const emitSelection = useStableCallback(onSelectionChange);
@@ -501,6 +163,16 @@ export function MarkdownReader({
       }));
   }, [payload]);
 
+  /* Cumulative word counts per block so remaining-chapter reading time is O(1) during scroll. */
+  const wordPrefix = useMemo(() => {
+    const blocks = payload?.parsed.blocks ?? [];
+    const prefix = new Int32Array(blocks.length + 1);
+    for (let i = 0; i < blocks.length; i += 1) {
+      prefix[i + 1] = prefix[i]! + countWords(blocks[i]!.text);
+    }
+    return prefix;
+  }, [payload]);
+
   useEffect(() => {
     if (!payload) return;
     emitReady({
@@ -510,14 +182,41 @@ export function MarkdownReader({
     });
   }, [payload, toc, emitReady]);
 
-  /* Re-measure highlight boxes when the pane resizes or font changes. */
+  /* Cache ordered `[data-md-block]` DOM elements whenever the document mounts or changes. */
+  useLayoutEffect(() => {
+    const scroller = scrollerRef.current;
+    if (!scroller || !payload) {
+      blockNodesRef.current = [];
+      return;
+    }
+    const list: { idx: number; el: HTMLElement }[] = [];
+    for (const el of scroller.querySelectorAll<HTMLElement>("[data-md-block]")) {
+      const idx = Number(el.getAttribute("data-md-block"));
+      if (Number.isInteger(idx)) list.push({ idx, el });
+    }
+    blockNodesRef.current = list;
+  }, [payload]);
+
+  /* Re-measure highlight boxes only when highlights exist and the article width changes. */
+  const hasHighlights = highlights.size > 0;
   useEffect(() => {
     const article = articleRef.current;
-    if (!article || typeof ResizeObserver === "undefined") return;
-    const observer = new ResizeObserver(() => setLayoutTick((n) => n + 1));
+    if (!hasHighlights || !article || typeof ResizeObserver === "undefined") return;
+    let lastWidth = article.clientWidth;
+    let timer = 0;
+    const observer = new ResizeObserver(() => {
+      const nextWidth = article.clientWidth;
+      if (nextWidth === lastWidth) return;
+      lastWidth = nextWidth;
+      clearTimeout(timer);
+      timer = window.setTimeout(() => setLayoutTick((n) => n + 1), 80);
+    });
     observer.observe(article);
-    return () => observer.disconnect();
-  }, [payload, font, layout]);
+    return () => {
+      clearTimeout(timer);
+      observer.disconnect();
+    };
+  }, [hasHighlights, payload, font, layout]);
 
   const citationsByNumber = useMemo(() => {
     const map = new Map<number, ResourceCitation>();
@@ -542,21 +241,20 @@ export function MarkdownReader({
     (blockIndex: number): ReaderPlace => {
       const blocks = payload?.parsed.blocks ?? [];
       let activeToc: TocEntry | null = null;
-      for (const entry of toc) {
-        if (entry.target.kind === "md" && entry.target.block <= blockIndex) activeToc = entry;
+      let activeIdx = -1;
+      for (let i = 0; i < toc.length; i += 1) {
+        const entry = toc[i]!;
+        if (entry.target.kind === "md" && entry.target.block <= blockIndex) {
+          activeToc = entry;
+          activeIdx = i;
+        }
       }
-      let nextChapterBlock = blocks.length;
-      if (activeToc && activeToc.target.kind === "md") {
-        const idx = toc.indexOf(activeToc);
-        const nextEntry = idx >= 0 ? toc[idx + 1] : undefined;
-        if (nextEntry && nextEntry.target.kind === "md") nextChapterBlock = nextEntry.target.block;
-      }
+      const nextEntry = activeIdx >= 0 ? toc[activeIdx + 1] : undefined;
+      const nextChapterBlock = nextEntry && nextEntry.target.kind === "md" ? nextEntry.target.block : blocks.length;
       const startBlock = activeToc && activeToc.target.kind === "md" ? activeToc.target.block : 0;
-      const chapterBlocks = blocks.slice(startBlock, nextChapterBlock);
-      const totalWords = chapterBlocks.reduce((sum, b) => sum + countWords(b.text), 0);
-      const remainingWords = blocks
-        .slice(Math.max(startBlock, blockIndex), nextChapterBlock)
-        .reduce((sum, b) => sum + countWords(b.text), 0);
+      const totalWords = (wordPrefix[nextChapterBlock] ?? 0) - (wordPrefix[startBlock] ?? 0);
+      const fromBlock = Math.min(nextChapterBlock, Math.max(startBlock, blockIndex));
+      const remainingWords = (wordPrefix[nextChapterBlock] ?? 0) - (wordPrefix[fromBlock] ?? 0);
       const fractionLeft = totalWords > 0 ? remainingWords / totalWords : 0;
 
       return {
@@ -566,41 +264,54 @@ export function MarkdownReader({
         minutesLeftInChapter: totalWords > 0 ? minutesLeft(totalWords, fractionLeft) : null,
       };
     },
-    [payload, toc],
+    [payload, toc, wordPrefix],
   );
 
-  const reportScrollPosition = useCallback(() => {
-    const scroller = scrollerRef.current;
-    const blocks = payload?.parsed.blocks;
-    if (!scroller || !blocks?.length) return;
+  const reportScrollPosition = useCallback(
+    (resting = true) => {
+      const scroller = scrollerRef.current;
+      const blocks = payload?.parsed.blocks;
+      if (!scroller || !blocks?.length) return;
 
-    const maxScroll = Math.max(0, scroller.scrollHeight - scroller.clientHeight);
-    const fraction = maxScroll > 0 ? Math.min(1, Math.max(0, scroller.scrollTop / maxScroll)) : 0;
-    const scrollerTop = scroller.getBoundingClientRect().top;
-    const readingLine = scrollerTop + Math.min(96, scroller.clientHeight * 0.2);
+      const maxScroll = Math.max(0, scroller.scrollHeight - scroller.clientHeight);
+      const fraction = maxScroll > 0 ? Math.min(1, Math.max(0, scroller.scrollTop / maxScroll)) : 0;
+      const readingY = scroller.scrollTop + Math.min(96, scroller.clientHeight * 0.2);
+      const chosenIndex = blockIndexAt(blockNodesRef.current, readingY);
+      const chosen = blocks[chosenIndex] ?? blocks[0]!;
 
-    let chosenIndex = 0;
-    const nodes = scroller.querySelectorAll<HTMLElement>("[data-md-block]");
-    for (const node of nodes) {
-      const idx = Number(node.getAttribute("data-md-block"));
-      if (!Number.isInteger(idx)) continue;
-      const box = node.getBoundingClientRect();
-      if (box.bottom >= readingLine) {
-        chosenIndex = idx;
-        break;
-      }
-      chosenIndex = idx;
-    }
+      const now = performance.now();
+      const last = lastSentRef.current;
+      const due = !last || now - last.at >= POSITION_THROTTLE_MS;
+      const changed = !last || last.block !== chosen.index || Math.abs(fraction - last.fraction) >= POSITION_STEP;
+      if (!(changed && due) && !(resting && (!last || last.block !== chosen.index || last.fraction !== fraction))) return;
 
-    const chosen = blocks[chosenIndex] ?? blocks[0]!;
-    const position: Position = {
-      kind: "md",
-      block: chosen.index,
-      offset: 0,
-      fraction,
-    };
-    emitPosition(position, computePlace(chosen.index));
-  }, [payload, computePlace, emitPosition]);
+      lastSentRef.current = { block: chosen.index, fraction, at: now };
+      emitPosition(
+        { kind: "md", block: chosen.index, offset: 0, fraction },
+        computePlace(chosen.index),
+      );
+    },
+    [payload, computePlace, emitPosition],
+  );
+
+  const handleScroll = useCallback(() => {
+    if (activePeekRef.current !== null) setActivePeek(null);
+    if (scrollFrameRef.current) return;
+    scrollFrameRef.current = requestAnimationFrame(() => {
+      scrollFrameRef.current = 0;
+      reportScrollPosition(false);
+      clearTimeout(restTimerRef.current);
+      restTimerRef.current = window.setTimeout(() => reportScrollPosition(true), POSITION_THROTTLE_MS);
+    });
+  }, [reportScrollPosition]);
+
+  useEffect(
+    () => () => {
+      cancelAnimationFrame(scrollFrameRef.current);
+      clearTimeout(restTimerRef.current);
+    },
+    [],
+  );
 
   const scrollToBlock = useCallback(
     (blockIndex: number): boolean => {
@@ -613,10 +324,8 @@ export function MarkdownReader({
       const block = blocks[blockIndex] ?? blocks[0]!;
       const maxScroll = Math.max(0, scroller.scrollHeight - scroller.clientHeight);
       const fraction = maxScroll > 0 ? Math.min(1, Math.max(0, scroller.scrollTop / maxScroll)) : 0;
-      emitPosition(
-        { kind: "md", block: block.index, offset: 0, fraction },
-        computePlace(block.index),
-      );
+      lastSentRef.current = { block: block.index, fraction, at: performance.now() };
+      emitPosition({ kind: "md", block: block.index, offset: 0, fraction }, computePlace(block.index));
       return true;
     },
     [payload, computePlace, emitPosition],
@@ -626,16 +335,17 @@ export function MarkdownReader({
   useLayoutEffect(() => {
     if (!payload || restoredForBookRef.current === bookId) return;
     restoredForBookRef.current = bookId;
+    lastSentRef.current = null;
     if (initialPosition?.kind === "md") {
       if (!scrollToBlock(initialPosition.block)) {
         const scroller = scrollerRef.current;
         if (scroller && initialPosition.fraction > 0) {
           scroller.scrollTop = initialPosition.fraction * Math.max(0, scroller.scrollHeight - scroller.clientHeight);
         }
-        reportScrollPosition();
+        reportScrollPosition(true);
       }
     } else {
-      reportScrollPosition();
+      reportScrollPosition(true);
     }
   }, [bookId, payload, initialPosition, scrollToBlock, reportScrollPosition]);
 
@@ -648,14 +358,10 @@ export function MarkdownReader({
     if (!range || !article.contains(range.commonAncestorContainer)) return null;
 
     const startBlockEl = (
-      range.startContainer.nodeType === Node.ELEMENT_NODE
-        ? (range.startContainer as Element)
-        : range.startContainer.parentElement
+      range.startContainer.nodeType === Node.ELEMENT_NODE ? (range.startContainer as Element) : range.startContainer.parentElement
     )?.closest<HTMLElement>("[data-md-block]");
     const endBlockEl = (
-      range.endContainer.nodeType === Node.ELEMENT_NODE
-        ? (range.endContainer as Element)
-        : range.endContainer.parentElement
+      range.endContainer.nodeType === Node.ELEMENT_NODE ? (range.endContainer as Element) : range.endContainer.parentElement
     )?.closest<HTMLElement>("[data-md-block]");
 
     const blockEl = startBlockEl ?? endBlockEl;
@@ -668,26 +374,18 @@ export function MarkdownReader({
     const text = normalizeText(range.toString());
     if (!text) return null;
 
-    const start = contentEl.contains(range.startContainer)
-      ? charOffsetIn(contentEl, range.startContainer, range.startOffset)
-      : 0;
+    const start = contentEl.contains(range.startContainer) ? charOffsetIn(contentEl, range.startContainer, range.startOffset) : 0;
     const end =
       startBlockEl === endBlockEl && contentEl.contains(range.endContainer)
         ? Math.max(start, charOffsetIn(contentEl, range.endContainer, range.endOffset))
         : Math.max(start, (contentEl.textContent ?? "").length);
 
-    const beforeBlocks = blocks
-      .slice(Math.max(0, blockIndex - 4), blockIndex)
-      .map((b) => b.text)
-      .join("\n\n");
+    const beforeBlocks = blocks.slice(Math.max(0, blockIndex - 4), blockIndex).map((b) => b.text).join("\n\n");
     const contentText = contentEl.textContent ?? "";
     const before = trimBefore(`${beforeBlocks}\n\n${contentText.slice(0, start)}`);
 
     const endIdx = endBlockEl ? Number(endBlockEl.getAttribute("data-md-block")) : blockIndex;
-    const afterBlocks = blocks
-      .slice(endIdx + 1, Math.min(blocks.length, endIdx + 5))
-      .map((b) => b.text)
-      .join("\n\n");
+    const afterBlocks = blocks.slice(endIdx + 1, Math.min(blocks.length, endIdx + 5)).map((b) => b.text).join("\n\n");
     const after = trimAfter(`${contentText.slice(end)}\n\n${afterBlocks}`);
 
     const rect = viewportRect(range) ?? elementRect(contentEl);
@@ -721,9 +419,7 @@ export function MarkdownReader({
   const scheduleCardClose = useCallback(() => {
     cancelCardClose();
     closeCardTimerRef.current = setTimeout(() => {
-      if (!overCardRef.current && !hoveredBadgeRef.current) {
-        setActivePeek(null);
-      }
+      if (!overCardRef.current && !hoveredBadgeRef.current) setActivePeek(null);
     }, 140);
   }, [cancelCardClose]);
 
@@ -741,9 +437,7 @@ export function MarkdownReader({
 
   const handleCitationLeave = useCallback(
     (citationNumber: number) => {
-      if (hoveredBadgeRef.current?.citation.number === citationNumber) {
-        hoveredBadgeRef.current = null;
-      }
+      if (hoveredBadgeRef.current?.citation.number === citationNumber) hoveredBadgeRef.current = null;
       scheduleCardClose();
     },
     [scheduleCardClose],
@@ -771,18 +465,12 @@ export function MarkdownReader({
   const handleCitationClick = useCallback(
     (citation: ResourceCitation) => {
       setActivePeek(null);
-      if (citation.url) {
-        openCitationSource(citation);
-        return;
-      }
-      if (citation.resourceId) {
-        openCitationSnapshot(citation);
-      }
+      if (citation.url) openCitationSource(citation);
+      else if (citation.resourceId) openCitationSnapshot(citation);
     },
     [openCitationSource, openCitationSnapshot],
   );
 
-  /* Pressing `Control` while already hovering a citation badge opens CitationCard immediately; `Escape` closes it. */
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.key === "Control" && !event.altKey && hoveredBadgeRef.current) {
@@ -794,9 +482,7 @@ export function MarkdownReader({
       }
     };
     const onKeyUp = (event: KeyboardEvent) => {
-      if (event.key === "Control" && !overCardRef.current && !hoveredBadgeRef.current) {
-        setActivePeek(null);
-      }
+      if (event.key === "Control" && !overCardRef.current && !hoveredBadgeRef.current) setActivePeek(null);
     };
     window.addEventListener("keydown", onKeyDown);
     window.addEventListener("keyup", onKeyUp);
@@ -806,110 +492,42 @@ export function MarkdownReader({
     };
   }, [bookId, emitGlance]);
 
-  /* Hover Glance (`Option` / `Alt` + hover, instant on `[data-glance-term]`, ⌘⇧G glanceMode, and right-click). */
+  /* Shared hover glance listener (`Option`+hover, instant on `[data-glance-term]`, ⌘⇧G glanceMode, right-click). */
   useEffect(() => {
     const scroller = scrollerRef.current;
     if (!scroller || !payload) return;
-    let disposed = false;
-    let dwell: ReturnType<typeof setTimeout> | undefined;
-    let glanced: string | null = null;
-    let pointer: { x: number; y: number; target: EventTarget | null } | null = null;
-
-    const triggerDottedElement = (el: HTMLElement): boolean => {
-      const term = el.getAttribute("data-glance-term")?.trim();
-      if (!term) return false;
-      const blockEl = el.closest<HTMLElement>("[data-md-block]");
-      const sentence = sentenceAround(blockEl?.textContent ?? el.textContent ?? term, el.textContent ?? term);
-      const rect = elementRect(el);
-      const cachedText = findCachedGlance(payload.glances, term);
-      if (term !== glanced) {
-        emitGlance({ term, sentence, rect, cachedText });
-        glanced = term;
-      }
-      return true;
-    };
-
-    const glanceHere = (x: number, y: number, eventTarget: EventTarget | null): boolean => {
-      const element = eventTarget instanceof Element ? eventTarget : document.elementFromPoint(x, y);
-      if (element?.closest("[data-citation-number], [data-citation-card]")) return false;
-      const dotted = element?.closest<HTMLElement>("[data-glance-term]");
-      if (dotted) return triggerDottedElement(dotted);
-
-      const hit = glanceAt(document, x, y);
-      if (!hit || !scroller.contains(hit.range.commonAncestorContainer)) return false;
-      const rect = viewportRect(hit.range);
-      if (!rect) return false;
-      const cachedText = findCachedGlance(payload.glances, hit.term);
-      if (hit.term !== glanced) {
-        emitGlance({ term: hit.term, sentence: hit.sentence, rect, cachedText });
-        glanced = hit.term;
-      }
-      return true;
-    };
-
-    const onMouseMove = (e: MouseEvent) => {
-      clearTimeout(dwell);
-      pointer = { x: e.clientX, y: e.clientY, target: e.target };
-      if (e.ctrlKey) return;
-      const dotted = e.target instanceof Element ? e.target.closest<HTMLElement>("[data-glance-term]") : null;
-      if (e.altKey) {
+    return attachGlanceHover({
+      surface: scroller,
+      keyTarget: window,
+      glanceMode: () => glanceMode,
+      hasSelection: () => hasDocumentSelection(document),
+      ignoreEvent: (e) => e.ctrlKey,
+      onDottedMove: (target) => Boolean(target instanceof Element && target.closest("[data-glance-term]")),
+      clearGlance: () => emitGlance(null),
+      glanceAtPoint: (x, y, eventTarget, lastTerm) => {
+        const element = eventTarget instanceof Element ? eventTarget : document.elementFromPoint(x, y);
+        if (element?.closest("[data-citation-number], [data-citation-card]")) return null;
+        const dotted = element?.closest<HTMLElement>("[data-glance-term]");
         if (dotted) {
-          triggerDottedElement(dotted);
-        } else {
-          const { clientX, clientY, target } = e;
-          dwell = setTimeout(() => !disposed && glanceHere(clientX, clientY, target), 120);
+          const term = dotted.getAttribute("data-glance-term")?.trim();
+          if (!term) return null;
+          if (term !== lastTerm) {
+            const blockEl = dotted.closest<HTMLElement>("[data-md-block]");
+            const sentence = sentenceAround(blockEl?.textContent ?? dotted.textContent ?? term, dotted.textContent ?? term);
+            emitGlance({ term, sentence, rect: elementRect(dotted), cachedText: findCachedGlance(payload.glances, term) });
+          }
+          return term;
         }
-      } else if (glanceMode) {
-        const { clientX, clientY, target } = e;
-        dwell = setTimeout(() => !disposed && glanceHere(clientX, clientY, target), dotted ? 180 : 400);
-      }
-    };
-
-    const onMouseLeave = () => {
-      clearTimeout(dwell);
-      pointer = null;
-    };
-
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === "Alt" && !e.ctrlKey && !e.repeat && pointer) {
-        glanceHere(pointer.x, pointer.y, pointer.target);
-      }
-    };
-
-    const onKeyUp = (e: KeyboardEvent) => {
-      if (e.key !== "Alt" || glanceMode) return;
-      clearTimeout(dwell);
-      glanced = null;
-      emitGlance(null);
-    };
-
-    const onContextMenu = (e: MouseEvent) => {
-      if (selectedRange(document)) return;
-      if (glanceHere(e.clientX, e.clientY, e.target)) e.preventDefault();
-    };
-
-    const onPointerDown = () => {
-      if (!glanced) return;
-      glanced = null;
-      emitGlance(null);
-    };
-
-    scroller.addEventListener("mousemove", onMouseMove);
-    scroller.addEventListener("mouseleave", onMouseLeave);
-    window.addEventListener("keydown", onKeyDown);
-    window.addEventListener("keyup", onKeyUp);
-    scroller.addEventListener("contextmenu", onContextMenu);
-    scroller.addEventListener("pointerdown", onPointerDown);
-    return () => {
-      disposed = true;
-      clearTimeout(dwell);
-      scroller.removeEventListener("mousemove", onMouseMove);
-      scroller.removeEventListener("mouseleave", onMouseLeave);
-      window.removeEventListener("keydown", onKeyDown);
-      window.removeEventListener("keyup", onKeyUp);
-      scroller.removeEventListener("contextmenu", onContextMenu);
-      scroller.removeEventListener("pointerdown", onPointerDown);
-    };
+        const hit = glanceAt(document, x, y);
+        if (!hit || !scroller.contains(hit.range.commonAncestorContainer)) return null;
+        const rect = viewportRect(hit.range);
+        if (!rect) return null;
+        if (hit.term !== lastTerm) {
+          emitGlance({ term: hit.term, sentence: hit.sentence, rect, cachedText: findCachedGlance(payload.glances, hit.term) });
+        }
+        return hit.term;
+      },
+    });
   }, [payload, glanceMode, emitGlance]);
 
   /* Click on a drawn highlight opens `HighlightMenu` when no text is selected. */
@@ -987,7 +605,7 @@ export function MarkdownReader({
         const clamped = Math.min(1, Math.max(0, fraction));
         const maxScroll = Math.max(0, scroller.scrollHeight - scroller.clientHeight);
         scroller.scrollTop = clamped * maxScroll;
-        reportScrollPosition();
+        reportScrollPosition(true);
       },
       showHighlight(highlight: Highlight, made = false) {
         if (highlight.anchor.kind !== "md") return;
@@ -1008,16 +626,9 @@ export function MarkdownReader({
       peek(position: Position): Glimpse | null {
         const blocks = payload?.parsed.blocks;
         if (position.kind !== "md" || !blocks?.length) return null;
-        const upto = blocks
-          .slice(0, Math.min(blocks.length, position.block + 1))
-          .map((b) => b.text)
-          .filter(Boolean)
-          .join("\n\n");
+        const upto = blocks.slice(0, Math.min(blocks.length, position.block + 1)).map((b) => b.text).filter(Boolean).join("\n\n");
         if (!upto) return null;
-        return {
-          text: tailExcerpt(upto, 240),
-          before: trimBefore(upto, 1200),
-        };
+        return { text: tailExcerpt(upto, 240), before: trimBefore(upto, 1200) };
       },
     }),
     [payload, mode, readCurrentSelection, scrollToBlock, reportScrollPosition, emitSelection, emitInteract],
@@ -1036,20 +647,19 @@ export function MarkdownReader({
 
   const fontStyle = {
     fontFamily: font ? cssFamily(font) : undefined,
-    fontSize: layout.size, lineHeight: layout.leading, maxWidth: layout.width,
+    fontSize: layout.size,
+    lineHeight: layout.leading,
+    maxWidth: layout.width,
     "--paragraph-gap": layout.gap + "em",
   } as CSSProperties;
   const meta = payload?.parsed.meta;
-  const provenance = [meta?.author, meta?.publishedAt].filter(value => value && value !== "unknown").join(" · ");
+  const provenance = [meta?.author, meta?.publishedAt].filter((value) => value && value !== "unknown").join(" · ");
 
   return (
     <div
       ref={scrollerRef}
       data-markdown-reader
-      onScroll={() => {
-        setActivePeek(null);
-        reportScrollPosition();
-      }}
+      onScroll={handleScroll}
       onWheel={emitInteract}
       onTouchMove={emitInteract}
       className="h-full w-full overflow-y-auto px-6 py-10 sm:px-12"
@@ -1080,18 +690,19 @@ export function MarkdownReader({
             ) : null}
 
             {payload.parsed.blocks.map((block) =>
-              // Hide old compiler instructions without renumbering saved anchors.
-              payload.parsed.meta.author?.startsWith("Margo Course") && block.kind === "blockquote" &&
+              payload.parsed.meta.author?.startsWith("Margo Course") &&
+              block.kind === "blockquote" &&
               block.raw.startsWith("> Learner depth: ") ? null : (
-              <MarkdownBlockItem
-                key={block.index}
-                block={block}
-                knownCitations={knownCitations}
-                rehypePlugins={rehypePlugins}
-                highlights={highlightsByBlock.get(block.index) ?? EMPTY_HIGHLIGHTS}
-                layoutTick={layoutTick}
-              />
-            ))}
+                <MarkdownBlockItem
+                  key={block.index}
+                  block={block}
+                  knownCitations={knownCitations}
+                  rehypePlugins={rehypePlugins}
+                  highlights={highlightsByBlock.get(block.index) ?? EMPTY_HIGHLIGHTS}
+                  layoutTick={highlightsByBlock.has(block.index) ? layoutTick : 0}
+                />
+              ),
+            )}
           </article>
         </InlineEnvContext>
       ) : null}

@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { useChapter, type PlaceStore } from "@/components/book/place";
+import type { PlaceStore } from "@/components/book/place";
 import { useStore } from "@/components/ui/store";
 import type { TocEntry } from "@/components/reader/types";
 import type { CourseContext } from "@/lib/shared/courses";
@@ -201,56 +201,66 @@ export function useQuizzes({
     };
   }, [jobs, bookId, retry]);
 
-  const entry = useChapter(spot);
-  const entryIndex = toc && entry ? toc.indexOf(entry) : -1;
-  /* The last chapter has no entry after it to move to, so reaching the end of the book is how it is finished. */
-  const atEnd = useStore(spot, (place) => (place?.position.fraction ?? 0) >= END_FRACTION);
-  const index = toc && entryIndex >= 0 && atEnd ? toc.length : entryIndex;
   const previous = useRef<number>(-1);
   const endOffered = useRef(new Set<string>());
   /* The chapter of the book's own the reader is in, and since when. */
   const stay = useRef<{ chapter: string | null; since: number }>({ chapter: null, since: 0 });
   const startWriting = useRef(write);
+  const jobsRef = useRef(jobs);
   useEffect(() => {
     startWriting.current = write;
+    jobsRef.current = jobs;
   });
-  useEffect(() => {
-    const before = previous.current;
-    previous.current = index;
-    if (lesson || !toc || index < 0) return;
-    const left = stay.current;
-    const here = chapterOf(toc, entryIndex, ownChapters);
-    if (here !== left.chapter) stay.current = { chapter: here, since: Date.now() };
-    if (before < 0 || index <= before) return;
-    const offer = (chapter: string) => {
-      /* Scrolling about at the end of the book must not bring a dismissed notice back. */
-      if (index >= toc.length) {
-        if (endOffered.current.has(chapter)) return;
-        endOffered.current.add(chapter);
-      }
-      setFinished(chapter);
-      if (!jobs.quizzes.some((quiz) => quiz.chapter === chapter) && !jobs.writing.includes(chapter)) void startWriting.current(chapter);
-    };
-    /* Leaving a Course chapter for a later place finishes it. */
-    for (const chapter of chapters) {
-      const span = chapterSpan(toc, chapter);
-      if (span && before >= span.start && before < span.end && leftChapter(span, index)) offer(chapter);
-    }
-    /* One of the book's own is finished by reading on into what follows it, after some time in it, and is offered
-       once: not after its quiz was passed over or taken. */
-    const ending = index >= toc.length;
-    const done = ending ? stay.current : left;
-    const span = done.chapter && (ending || here !== done.chapter) ? chapterSpan(toc, done.chapter) : null;
-    if (!span || !done.chapter || index < span.end || index > span.end + 1 || Date.now() - done.since < MIN_READ_MS) return;
-    if (jobs.skips.some((s) => s.chapter === done.chapter && !s.retestOf)) return;
-    if (jobs.quizzes.find((quiz) => quiz.chapter === done.chapter)?.attempts.some((attempt) => attempt.kind !== "review")) return;
-    offer(done.chapter);
-    // Only a move to another entry counts; the quizzes and jobs are read as they are then.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [index, toc, chapters, ownChapters, lesson]);
 
-  /** The Course chapter being read, and the first Course that says it comes later than it should. */
-  const current = toc && entryIndex >= 0 ? chapterOf(toc, entryIndex, chapters) : null;
+  /* Subscribe directly to the place store so scrolling across chapters never re-renders BookWorkspace unless a chapter finishes. */
+  useEffect(() => {
+    if (lesson || !toc) return;
+    const handlePlace = () => {
+      const place = spot.get();
+      const entry = place?.place?.chapter ?? null;
+      const entryIndex = entry ? toc.indexOf(entry) : -1;
+      const atEnd = (place?.position.fraction ?? 0) >= END_FRACTION;
+      const index = entryIndex >= 0 && atEnd ? toc.length : entryIndex;
+      if (index === previous.current) return;
+      const before = previous.current;
+      previous.current = index;
+      if (index < 0) return;
+      const left = stay.current;
+      const here = chapterOf(toc, entryIndex, ownChapters);
+      if (here !== left.chapter) stay.current = { chapter: here, since: Date.now() };
+      if (before < 0 || index <= before) return;
+      const latest = jobsRef.current;
+      const offer = (chapter: string) => {
+        if (index >= toc.length) {
+          if (endOffered.current.has(chapter)) return;
+          endOffered.current.add(chapter);
+        }
+        setFinished(chapter);
+        if (!latest.quizzes.some((quiz) => quiz.chapter === chapter) && !latest.writing.includes(chapter)) void startWriting.current(chapter);
+      };
+      for (const chapter of chapters) {
+        const span = chapterSpan(toc, chapter);
+        if (span && before >= span.start && before < span.end && leftChapter(span, index)) offer(chapter);
+      }
+      const ending = index >= toc.length;
+      const done = ending ? stay.current : left;
+      const span = done.chapter && (ending || here !== done.chapter) ? chapterSpan(toc, done.chapter) : null;
+      if (!span || !done.chapter || index < span.end || index > span.end + 1 || Date.now() - done.since < MIN_READ_MS) return;
+      if (latest.skips.some((s) => s.chapter === done.chapter && !s.retestOf)) return;
+      if (latest.quizzes.find((quiz) => quiz.chapter === done.chapter)?.attempts.some((attempt) => attempt.kind !== "review")) return;
+      offer(done.chapter);
+    };
+    handlePlace();
+    return spot.subscribe(handlePlace);
+  }, [spot, toc, chapters, ownChapters, lesson]);
+
+  /** The Course chapter being read (null for non-Course books so normal chapter changes never re-render BookWorkspace). */
+  const current = useStore(spot, (place) => {
+    if (!toc || !chapters.length) return null;
+    const entry = place?.place?.chapter ?? null;
+    const entryIndex = entry ? toc.indexOf(entry) : -1;
+    return entryIndex >= 0 ? chapterOf(toc, entryIndex, chapters) : null;
+  });
   let gate: { course: string; step: StepState } | null = null;
   if (current && !lesson) {
     for (const course of steps) {

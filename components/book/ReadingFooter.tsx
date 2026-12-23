@@ -55,7 +55,7 @@ export function ReadingFooter({ spot, onSeek }: { spot: PlaceStore; onSeek(fract
   };
 
   return (
-    <footer className="relative shrink-0 bg-page">
+    <footer className="relative shrink-0 bg-page [contain:layout_style]">
       <div
         role="slider"
         tabIndex={0}
@@ -84,7 +84,7 @@ export function ReadingFooter({ spot, onSeek }: { spot: PlaceStore; onSeek(fract
         className="group absolute inset-x-0 -top-1.5 z-20 h-3 cursor-pointer touch-none outline-none"
       >
         <div className="absolute inset-x-0 top-1/2 h-0.5 -translate-y-1/2 bg-page-dim/20 transition-[height] duration-[var(--duration-fast)] ease-out motion-reduce:transition-none group-hover:h-1 group-focus-visible:h-1 group-data-[dragging]:h-1">
-          <div className="h-full bg-page-dim" style={{ width: `${shown * 100}%` }} />
+          <div className="h-full w-full origin-left bg-page-dim will-change-transform" style={{ transform: `scaleX(${shown})` }} />
         </div>
       </div>
       <div className="flex h-8 items-center gap-4 px-4 text-label text-page-dim tabular-nums">

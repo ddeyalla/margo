@@ -14,6 +14,7 @@ import { defaults, type Layout } from "./profile";
 import { cssFamily } from "./fonts";
 import type { FoliateTTS } from "./narrator";
 import { glanceAt } from "./glance";
+import { attachGlanceHover, hasDocumentSelection } from "./glance-hover";
 import { READ_ALONG, ReadAlong } from "./readAlong";
 import { mergeLineBoxes, type Box } from "./rects";
 import { blockAtReadingLine, blockOf, installSpotlight, markBlock, removeSpotlight } from "./spotlight";
@@ -220,7 +221,6 @@ body {
   line-height: ${layout.leading} !important;
   padding: ${paged ? "0" : "56px 0 160px"} !important;
   -webkit-font-smoothing: antialiased;
-  text-rendering: optimizeLegibility;
 }
 body * { color: inherit !important; background-color: transparent !important; border-color: ${token("--prose-rule")} !important; }
 body *:not(pre, pre *, code, kbd, samp) { font-family: inherit !important; }
@@ -648,48 +648,20 @@ export function EpubReader({
       });
       doc.addEventListener("wheel", onWheel, { passive: true });
       doc.addEventListener("touchmove", () => emitInteract(), { passive: true });
-      /* The hover glance. Three ways in: Option held over a word (the request starts the moment Option goes down);
-         glance mode (⌘⇧G), where resting on a word is enough; and a right click or two-finger click on a word. */
-      let dwell: ReturnType<typeof setTimeout> | undefined;
-      let glanced: string | null = null;
-      let pointer: { x: number; y: number } | null = null;
-      const glanceHere = (x: number, y: number) => {
-        const target = glanceAt(doc, x, y);
-        const rect = target && viewportRect(target.range, doc.defaultView?.frameElement);
-        if (!target || !rect) return false;
-        if (target.term !== glanced) emitGlance({ term: target.term, sentence: target.sentence, rect });
-        glanced = target.term;
-        return true;
-      };
-      doc.addEventListener("mousemove", (e) => {
-        clearTimeout(dwell);
-        pointer = { x: e.clientX, y: e.clientY };
-        const { clientX, clientY } = e;
-        if (e.altKey) dwell = setTimeout(() => !disposed && glanceHere(clientX, clientY), 120);
-        else if (glanceModeNow()) dwell = setTimeout(() => !disposed && glanceHere(clientX, clientY), 400);
-      });
-      doc.addEventListener("mouseleave", () => {
-        clearTimeout(dwell);
-        pointer = null;
-      });
-      doc.addEventListener("keydown", (e) => {
-        if (e.key === "Alt" && !e.repeat && pointer) glanceHere(pointer.x, pointer.y);
-      });
-      doc.addEventListener("keyup", (e) => {
-        if (e.key !== "Alt" || glanceModeNow()) return;
-        clearTimeout(dwell);
-        glanced = null;
-        emitGlance(null);
-      });
-      doc.addEventListener("contextmenu", (e) => {
-        /* A selection keeps its own menu; a click on a word is a glance. */
-        if (selectedRange(doc)) return;
-        if (glanceHere(e.clientX, e.clientY)) e.preventDefault();
-      });
-      doc.addEventListener("pointerdown", () => {
-        if (!glanced) return;
-        glanced = null;
-        emitGlance(null);
+      attachGlanceHover({
+        surface: doc,
+        keyTarget: doc,
+        glanceMode: glanceModeNow,
+        hasSelection: () => hasDocumentSelection(doc),
+        clearGlance: () => emitGlance(null),
+        glanceAtPoint: (x, y, _target, lastTerm) => {
+          if (disposed) return null;
+          const target = glanceAt(doc, x, y);
+          const rect = target && viewportRect(target.range, doc.defaultView?.frameElement);
+          if (!target || !rect) return null;
+          if (target.term !== lastTerm) emitGlance({ term: target.term, sentence: target.sentence, rect });
+          return target.term;
+        },
       });
       refreshSpot();
     };
