@@ -14,7 +14,7 @@ export interface ProviderPickerProps {
 }
 
 export const TRIGGER_CLASS =
-  "press flex h-7 min-w-0 max-w-full items-center gap-1.5 rounded-full bg-tint px-2.5 text-label text-fog outline-none transition-colors duration-[var(--duration-base)] hover:bg-tint-strong hover:text-paper focus-visible:outline-2 focus-visible:outline-accent data-[open]:bg-tint-strong data-[open]:text-paper";
+  "press flex h-8 min-w-0 max-w-full items-center gap-1.5 rounded-sm bg-tint px-2.5 text-label text-fog outline-none transition-colors duration-[var(--duration-base)] hover:bg-tint-strong hover:text-paper focus-visible:outline-2 focus-visible:outline-accent data-[open]:bg-tint-strong data-[open]:text-paper";
 
 /** The words on the pill: the tutor and its model. */
 export const pillLabel = ({ providers, current, models }: Pick<ProviderPickerProps, "providers" | "current" | "models">): string => {
@@ -31,7 +31,7 @@ export function PillBody({ label }: { label: string }) {
   return (
     <>
       <Sparkles size={12} aria-hidden className="shrink-0 text-dim" />
-      <span className="truncate">{label}</span>
+      <span className="flex-1 truncate text-left">{label}</span>
       <ChevronDown size={11} aria-hidden className="shrink-0 text-dim" />
     </>
   );

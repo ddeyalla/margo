@@ -1,29 +1,38 @@
 "use client";
 
 import { useState } from "react";
-import { Timer } from "lucide-react";
-import { Button, Segmented } from "@/components/ui";
+import { ChevronDown, Play, Timer } from "lucide-react";
 import { DEFAULT_FOCUS_MINUTES, FOCUS_CHOICES } from "@/lib/shared/focus";
 import { formatRemaining } from "./useFocusSession";
-
-const CHOICES = FOCUS_CHOICES.map((minutes) => ({ value: String(minutes), label: `${minutes}` }));
 
 /** The header's way into a focus session: pick a length and start. */
 export function FocusButton({ disabled, onStart }: { disabled: boolean; onStart(minutes: number): void }) {
   const [minutes, setMinutes] = useState(String(DEFAULT_FOCUS_MINUTES));
   return (
-    <details className="rounded-md text-body text-paper">
-      <summary className="cursor-pointer px-2 py-2 hover:bg-tint">Focus timer</summary>
-      <div className="flex flex-col gap-3 px-2 pb-2">
-        <div className="flex items-center justify-between gap-3">
-          <span className="text-label text-fog">Minutes</span>
-          <Segmented label="Session length in minutes" options={CHOICES} value={minutes} onChange={setMinutes} />
-        </div>
-        <Button disabled={disabled} variant="primary" size="md" onClick={() => onStart(Number(minutes))}>
-          Start {minutes} minutes
-        </Button>
+    <div className="flex items-center gap-2.5 px-2 py-1">
+      <Timer aria-hidden className="size-4 shrink-0 text-fog" />
+      <span className="flex-1">Focus timer</span>
+      <div className="relative">
+        <select
+          aria-label="Session length in minutes"
+          className="h-8 appearance-none rounded-sm bg-tint pl-3 pr-7 text-body tabular-nums hover:bg-tint-strong"
+          value={minutes}
+          onChange={(event) => setMinutes(event.target.value)}
+        >
+          {FOCUS_CHOICES.map((length) => <option key={length} value={length}>{length} min</option>)}
+        </select>
+        <ChevronDown aria-hidden className="pointer-events-none absolute right-2 top-2.5 size-3 text-fog" />
       </div>
-    </details>
+      <button
+        aria-label={`Start ${minutes} minutes`}
+        title={`Start ${minutes} minutes`}
+        disabled={disabled}
+        className="press grid size-8 place-items-center rounded-full bg-paper text-ink hover:opacity-90 disabled:opacity-50"
+        onClick={() => onStart(Number(minutes))}
+      >
+        <Play aria-hidden className="ml-0.5 size-3.5 fill-current" />
+      </button>
+    </div>
   );
 }
 

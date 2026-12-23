@@ -4,7 +4,7 @@ import { useState, type ReactNode } from "react";
 import Link from "next/link";
 import clsx from "clsx";
 import { Popover, PopoverContent, PopoverTrigger } from "@ui-sdk/react/popover";
-import { ArrowLeft, BookOpen, Ellipsis, Moon, PanelRight, Search, Sun, SunMoon, TableOfContents } from "lucide-react";
+import { ArrowLeft, BookOpen, BookOpenText, FileText, Ellipsis, Focus, Presentation, Volume2, type LucideIcon, Moon, PanelRight, Search, Sun, SunMoon, TableOfContents } from "lucide-react";
 import { ProviderPicker } from "@/components/chat/ProviderPicker";
 import { SEARCH_SHORTCUT } from "@/components/search/shortcut";
 import { IconButton, Segmented } from "@/components/ui";
@@ -95,9 +95,11 @@ export function BookHeader({
   onSearch(): void;
 }) {
   const [open, setOpen] = useState(false);
-  const tool = (label: string, action: () => void) => (
-    <button className="rounded-md px-2 py-2 text-left text-body text-paper hover:bg-tint disabled:opacity-50"
-      disabled={failed} onClick={() => { setOpen(false); action(); }}>{label}</button>
+  const tool = (Icon: LucideIcon, label: string, action: () => void) => (
+    <button className="flex items-center gap-2.5 rounded-sm px-2 py-2.5 text-left text-body text-paper hover:bg-tint disabled:opacity-50"
+      disabled={failed} onClick={() => { setOpen(false); action(); }}>
+      <Icon aria-hidden className="size-4 text-fog" />{label}
+    </button>
   );
   const tocOpen = settings.chaptersOpen;
   return (
@@ -141,31 +143,34 @@ export function BookHeader({
           onFont={onFont}
         />
       <Popover open={open} onOpenChange={setOpen}>
-        <PopoverTrigger aria-label="Reading tools" title="Reading tools" className="flex size-7 shrink-0 items-center justify-center rounded-sm text-fog hover:bg-tint">
+        <PopoverTrigger aria-label="Reading tools" title="Reading tools" className="flex size-7 shrink-0 items-center justify-center rounded-sm text-fog hover:bg-tint data-[open]:bg-panel-raised data-[open]:text-paper">
           <Ellipsis className="size-4" />
         </PopoverTrigger>
-        <PopoverContent side="bottom" align="end" sideOffset={6} collisionPadding={12} aria-label="Reading tools"
-          className="pop z-[60] flex max-h-[80dvh] w-72 max-w-[calc(100vw-24px)] flex-col overflow-auto rounded-lg bg-panel-raised p-2 shadow-float">
-          <div className="flex items-center justify-between gap-2 p-2 text-label text-dim">
-            Tutor
-            <ProviderPicker providers={providers} current={provider} onSelect={onProvider} models={models} onModel={onModel} />
-          </div>
+        <PopoverContent side="bottom" align="end" sideOffset={6} collisionPadding={12} aria-label="Reading tools" initialFocus="content"
+          className="pop z-[60] flex max-h-[80dvh] w-[328px] max-w-[calc(100vw-24px)] flex-col overflow-y-auto overscroll-contain rounded-lg bg-panel-raised p-2 text-body text-paper shadow-float outline-none [&>*]:shrink-0">
           {format !== "md" && (
-            <div className="flex items-center justify-between p-2 text-label text-dim">
-              View
+            <div className="flex items-center gap-2.5 px-2 py-2">
+              <BookOpenText aria-hidden className="size-4 text-fog" />
+              <span className="flex-1">Reading mode</span>
               <Segmented label="Reading mode" options={MODES} value={settings.readingMode} onChange={(mode) => choose("readingMode", mode)} />
             </div>
           )}
           {format === "pdf" && (
-            <div className="flex items-center justify-between p-2 text-label text-dim">
-              Page
-              <Segmented label="Page colours" options={PDF_THEMES} value={settings.pdfPage} onChange={(theme) => choose("pdfPage", theme)} />
+            <div className="flex items-center gap-2.5 px-2 py-2 [&>div>button]:w-9">
+              <FileText aria-hidden className="size-4 text-fog" />
+              <span className="flex-1">PDF paper</span>
+              <Segmented label="PDF paper" options={PDF_THEMES} value={settings.pdfPage} onChange={(theme) => choose("pdfPage", theme)} />
             </div>
           )}
-          {format === "epub" && tool("Spotlight", onSpotlight)}
-          {format === "epub" && tool(readingAloud ? "Stop reading aloud" : "Read aloud", onReadAloud)}
-          {tool(boardOpen ? "Close whiteboards" : "Whiteboards", onBoard)}
+          {format !== "md" && <div className="mx-2 my-1 border-t border-line" />}
+          {format === "epub" && tool(Focus, "Spotlight", onSpotlight)}
+          {format === "epub" && tool(Volume2, readingAloud ? "Stop reading aloud" : "Read aloud", onReadAloud)}
+          {tool(Presentation, boardOpen ? "Close whiteboards" : "Whiteboards", onBoard)}
           <FocusButton disabled={failed} onStart={(minutes) => { setOpen(false); onFocus(minutes); }} />
+          <div className="mx-2 mt-2 flex flex-col gap-1.5 border-t border-line pt-3 pb-1">
+            <span className="text-label font-medium text-fog">Tutor model</span>
+            <ProviderPicker providers={providers} current={provider} onSelect={onProvider} models={models} onModel={onModel} />
+          </div>
         </PopoverContent>
       </Popover>
       <IconButton

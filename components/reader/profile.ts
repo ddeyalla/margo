@@ -17,7 +17,7 @@ export type Profile = Layout & { font: ReadingFont; theme: ReadingTheme };
 export const controls = {
   size: ["Text size", 14, 36, 1, "px"],
   leading: ["Line height", 1.2, 2.2, 0.05, ""],
-  gap: ["Paragraphs", 0, 2, 0.05, "em"],
+  gap: ["Paragraph gap", 0, 2, 0.05, "em"],
   width: ["Column width", 420, 1100, 10, "px"],
   zoom: ["Zoom", 50, 250, 10, "%"],
 } as const;
