@@ -330,7 +330,7 @@ export function PdfReader({
     let pointerDown = false;
     let textQueue = Promise.resolve();
 
-    const fitWidth = () => Math.max(160, scroller.clientWidth - 48);
+    const fitWidth = () => Math.min(1280, Math.max(160, scroller.clientWidth - 48));
 
     const sizeSlot = (slot: PdfSlot) => {
       const ratio = slot.ratio ?? baseRatio;

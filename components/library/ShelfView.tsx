@@ -184,7 +184,7 @@ function Book({ book, onShow, onStep }: { book: ShelfBook; onShow: (id: string) 
         {/* The book's shadow, which spreads as it lifts */}
         <span
           aria-hidden
-          className="pointer-events-none absolute -bottom-1.5 left-1/2 -z-10 h-3 w-[86%] -translate-x-1/2 rounded-[50%] bg-black/40 blur-md transition-[opacity,scale] duration-[var(--duration-settle)] ease-[var(--ease-out)] group-hover/book:scale-x-105 group-hover/book:opacity-70"
+          className="pointer-events-none absolute -bottom-2.5 left-1/2 -z-10 h-5 w-[96%] -translate-x-1/2 bg-[radial-gradient(closest-side,rgba(0,0,0,0.42),transparent)] transition-[opacity,scale] duration-[var(--duration-settle)] ease-[var(--ease-out)] group-hover/book:scale-x-105 group-hover/book:opacity-70"
         />
       </Link>
       {progress !== null ? (
@@ -210,7 +210,7 @@ function BookShelf({ label, count, books }: { label: string; count?: number; boo
   };
 
   return (
-    <section aria-label={label} className="flex flex-col gap-1">
+    <section aria-label={label} className="flex flex-col gap-1 [contain:layout_style]">
       <h2 className="font-mono text-caption uppercase tracking-[0.08em] text-dim">
         [ {label}
         {count !== undefined ? <span className="tabular-nums"> · {count}</span> : null} ]

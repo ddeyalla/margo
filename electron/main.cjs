@@ -406,8 +406,9 @@ const allowMicrophoneForOurPages = () => {
 };
 
 const createWindow = () => {
+  const initialBounds = readWindowState();
   const win = new BrowserWindow({
-    ...readWindowState(),
+    ...initialBounds,
     minWidth: 700,
     minHeight: 480,
     // The window colour in the theme macOS is using, so nothing flashes before the page paints.
@@ -420,6 +421,9 @@ const createWindow = () => {
       sandbox: true,
     },
   });
+  if (typeof initialBounds.x === "number" && typeof initialBounds.y === "number") {
+    win.setBounds(initialBounds);
+  }
   mainWindow = win;
   win.once("ready-to-show", () => win.show());
   win.on("closed", () => {
